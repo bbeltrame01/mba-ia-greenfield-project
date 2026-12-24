@@ -70,6 +70,36 @@ export const createWebm = (seconds = 2, { live = false } = {}): Buffer =>
     ...(live ? ['-live', '1'] : []),
   ]);
 
+/** Header first, as sites ask for. `outputArgs` replaces the encoder. */
+export const createFaststartMp4 = (
+  seconds = 2,
+  size?: string,
+  outputArgs = H264,
+): Buffer =>
+  generate('mp4', [
+    ...picture(seconds, size),
+    ...outputArgs,
+    '-movflags',
+    '+faststart',
+  ]);
+
+/** Header split along the file, as live recorders write. */
+export const createFragmentedMp4 = (seconds = 2): Buffer =>
+  generate('mp4', [
+    ...picture(seconds),
+    ...H264,
+    '-movflags',
+    '+frag_keyframe+empty_moov',
+  ]);
+
+export const createHevcMp4 = (): Buffer =>
+  createFaststartMp4(1, undefined, [
+    '-c:v',
+    'libx265',
+    '-x265-params',
+    'log-level=none',
+  ]);
+
 export const createSingleFrameMp4 = (): Buffer =>
   generate('mp4', [...picture(1), '-frames:v', '1', ...H264]);
 

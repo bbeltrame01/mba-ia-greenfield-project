@@ -37,7 +37,7 @@ const INPUT_RESTRICTIONS = [
 const NETWORK_FAILURE =
   /connection (refused|reset|timed out)|server returned|http error|input\/output error|stream ends prematurely|failed to resolve|network is unreachable|timed out/i;
 const INVALID_FILE =
-  /invalid data found|format not on whitelist|moov atom not found|does not contain any stream|decoder .* not found|decoding requested, but no decoder|could not find codec parameters/i;
+  /invalid data found|format not on whitelist|moov atom not found|does not contain any stream|decoder .* not found|decoding requested, but no decoder|could not find codec parameters|cannot determine format of input stream/i;
 
 @Injectable()
 export class MediaService {

@@ -7,6 +7,7 @@ import { StorageService } from '../storage/storage.service';
 import type { VideoResponseDto } from './dto/video-response.dto';
 import { Video } from './entities/video.entity';
 import { READ_URL_TTL_SECONDS, VideoStatus } from './videos.constants';
+import { isPublicId } from './public-id.util';
 import {
   VideoAccessDeniedException,
   VideoNotFoundException,
@@ -77,6 +78,8 @@ export class VideosService {
   }
 
   private async find(publicId: string): Promise<Video> {
+    // The id comes from the URL and may hold text that the database refuses.
+    if (!isPublicId(publicId)) throw new VideoNotFoundException();
     const video = await this.videos.findOne({
       where: { public_id: publicId },
       relations: { channel: true },

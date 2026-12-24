@@ -76,6 +76,12 @@ describe('Database migrations (integration)', () => {
     ]);
   });
 
+  it('should build exactly the schema that the entities describe', async () => {
+    const { upQueries } = await dataSource.driver.createSchemaBuilder().log();
+
+    expect(upQueries.map(({ query }) => query)).toEqual([]);
+  });
+
   it('should link videos to channels', async () => {
     const foreignKeys = await dataSource.query<{ definition: string }[]>(
       `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint

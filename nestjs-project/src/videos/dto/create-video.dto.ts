@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsString, MaxLength, Min } from 'class-validator';
+import { IsInt, IsNotEmpty, IsString, Min } from 'class-validator';
+import { IsVarchar } from '../../common/validation/is-varchar.decorator';
 
 export class CreateVideoDto {
   @ApiProperty({ example: 'My first video', maxLength: 100 })
@@ -9,7 +10,7 @@ export class CreateVideoDto {
   )
   @IsString()
   @IsNotEmpty()
-  @MaxLength(100)
+  @IsVarchar(100)
   title: string;
 
   @ApiProperty({
@@ -19,7 +20,7 @@ export class CreateVideoDto {
   })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(255)
+  @IsVarchar(255)
   file_name: string;
 
   @ApiProperty({ enum: ['video/mp4', 'video/webm'], example: 'video/mp4' })
