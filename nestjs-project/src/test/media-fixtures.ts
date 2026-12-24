@@ -83,13 +83,21 @@ export const createFaststartMp4 = (
     '+faststart',
   ]);
 
-/** Header split along the file, as live recorders write. */
-export const createFragmentedMp4 = (seconds = 2): Buffer =>
+/**
+ * Header split along the file, as live recorders write. `indexed` lists the
+ * fragments at the start, as streaming services do.
+ */
+export const createFragmentedMp4 = (
+  seconds = 2,
+  { indexed = false } = {},
+): Buffer =>
   generate('mp4', [
     ...picture(seconds),
     ...H264,
+    '-g',
+    '10',
     '-movflags',
-    '+frag_keyframe+empty_moov',
+    `+frag_keyframe+empty_moov${indexed ? '+global_sidx+default_base_moof' : ''}`,
   ]);
 
 export const createHevcMp4 = (): Buffer =>

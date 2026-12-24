@@ -56,8 +56,8 @@ describe('MediaService (integration)', () => {
         res.writeHead(503).end();
         return;
       }
-      const start = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1]);
-      if (!start) {
+      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
+      if (!range || file.length === 0) {
         res.writeHead(200, {
           'Content-Length': file.length,
           'Accept-Ranges': 'bytes',
@@ -65,11 +65,13 @@ describe('MediaService (integration)', () => {
         res.end(file);
         return;
       }
+      const start = Number(range[1]);
+      const body = file.subarray(start, range[2] ? +range[2] + 1 : undefined);
       res.writeHead(206, {
-        'Content-Length': file.length - start,
-        'Content-Range': `bytes ${start}-${file.length - 1}/${file.length}`,
+        'Content-Length': body.length,
+        'Content-Range': `bytes ${start}-${start + body.length - 1}/${file.length}`,
       });
-      res.end(file.subarray(start));
+      res.end(body);
     });
     await new Promise<void>((resolve) => server.listen(0, resolve));
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -143,7 +145,12 @@ describe('MediaService (integration)', () => {
       () => createFaststartMp4(1, '1080x1920'),
       { width: 1080, height: 1920, audio_codec: null },
     ],
-    ['fragmented.mp4', createFragmentedMp4, { video_codec: 'h264' }],
+    ['fragmented.mp4', () => createFragmentedMp4(), { video_codec: 'h264' }],
+    [
+      'indexed.mp4',
+      () => createFragmentedMp4(4, { indexed: true }),
+      { video_codec: 'h264' },
+    ],
     ['hevc.mp4', createHevcMp4, { video_codec: 'hevc' }],
   ])(
     'should inspect %s and extract a thumbnail',
@@ -174,11 +181,58 @@ describe('MediaService (integration)', () => {
     const file = createFaststartMp4();
     const url = serve('header.mp4', file.subarray(0, mediaStart(file)));
 
-    const { durationSeconds } = await media.inspect(url, 'video/mp4');
-
-    await expect(media.extractFrame(url, durationSeconds)).rejects.toThrow(
+    await expect(media.inspect(url, 'video/mp4')).rejects.toThrow(
       InvalidMediaError,
     );
+    await expect(media.extractFrame(url, 2)).rejects.toThrow(InvalidMediaError);
+  });
+
+  describe('when the end of the file is missing', () => {
+    const half = (file: Buffer) => file.subarray(0, file.length / 2);
+
+    it.each([
+      ['MP4', 'video/mp4', () => half(createFaststartMp4(4))],
+      ['MP4', 'video/mp4', () => createFaststartMp4(4).subarray(0, -1)],
+      [
+        'fragmented MP4',
+        'video/mp4',
+        () => {
+          const file = createFragmentedMp4(4, { indexed: true });
+          return file.subarray(0, file.lastIndexOf('moof') - 4);
+        },
+      ],
+      ['WebM', 'video/webm', () => half(createWebm(4))],
+    ])(
+      'should refuse the %s whose header announces more',
+      async (_name, contentType, create) => {
+        const url = serve('cut', create());
+
+        await expect(media.inspect(url, contentType)).rejects.toThrow(
+          InvalidMediaError,
+        );
+      },
+    );
+
+    it('should accept a live recording with the duration it really has', async () => {
+      const url = serve('cut-live.webm', half(createWebm(4, { live: true })));
+
+      const info = await media.inspect(url, 'video/webm');
+
+      expect(info.durationSeconds).toBeGreaterThan(1);
+      expect(info.durationSeconds).toBeLessThan(3.5);
+    });
+
+    it('should report a temporary failure when storage drops while the size is checked', async () => {
+      const url = serve('checked.mp4', createFaststartMp4());
+      await media.inspect(url, 'video/mp4');
+      const lastRequest = requests.length;
+      requests = [];
+      isDropped = (request) => request >= lastRequest;
+
+      await expect(media.inspect(url, 'video/mp4')).rejects.toThrow(
+        MediaToolError,
+      );
+    });
   });
 
   it('should report a temporary failure when storage drops the connection halfway', async () => {

@@ -6,7 +6,7 @@ export enum VideoStatus {
 }
 
 export enum VideoErrorCode {
-  /** The file is corrupted or is not a valid MP4/WebM video. */
+  /** The file is corrupted, incomplete or not a valid MP4/WebM video. */
   INVALID_FILE = 'INVALID_FILE',
   /** Every processing attempt failed. */
   PROCESSING_FAILED = 'PROCESSING_FAILED',
