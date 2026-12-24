@@ -93,7 +93,7 @@ describe('Videos under adverse conditions (e2e)', () => {
     videos.findOneByOrFail({ public_id: publicId });
   async function readFile(publicId: string): Promise<Buffer> {
     const { storage_key } = await findVideo(publicId);
-    const url = await storage.signInternalReadUrl(storage_key, 60);
+    const url = await storage.signInternalReadUrl(storage_key, 10 * 60);
     return Buffer.from(await (await fetch(url)).arrayBuffer());
   }
 
