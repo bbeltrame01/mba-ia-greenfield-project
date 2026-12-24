@@ -34,8 +34,8 @@ describe('MediaService (integration)', () => {
   let server: Server;
   let baseUrl: string;
   let requests: string[];
-  /** Requests answered before storage starts to drop the connections. */
-  let answeredRequests: number;
+  /** Whether storage drops the connection of a request, counted from 1. */
+  let isDropped: (request: number) => boolean;
   const files = new Map<string, Buffer>();
 
   beforeAll(async () => {
@@ -47,7 +47,7 @@ describe('MediaService (integration)', () => {
     // Plays the role of storage, with Range support.
     server = createServer((req, res) => {
       requests.push(req.url!);
-      if (requests.length > answeredRequests) {
+      if (isDropped(requests.length)) {
         req.socket.destroy();
         return;
       }
@@ -81,7 +81,7 @@ describe('MediaService (integration)', () => {
 
   beforeEach(() => {
     requests = [];
-    answeredRequests = Infinity;
+    isDropped = () => false;
   });
 
   const serve = (name: string, content: Buffer): string => {
@@ -184,10 +184,37 @@ describe('MediaService (integration)', () => {
   it('should report a temporary failure when storage drops the connection halfway', async () => {
     // The header is at the end, so FFmpeg asks for the media in a new request.
     const url = serve('dropped.mp4', createMp4());
-    answeredRequests = 1;
+    isDropped = (request) => request > 1;
 
     await expect(media.extractFrame(url, 2)).rejects.toThrow(MediaToolError);
     expect(requests.length).toBeGreaterThan(1);
+  });
+
+  describe('when storage drops the connection before the header is read', () => {
+    let url: string;
+
+    beforeAll(() => {
+      // Large enough for FFmpeg to jump to the header, which is at the end.
+      url = serve('header-last.mp4', createMp4(20, '1280x720'));
+    });
+
+    it('should report a temporary failure while storage is away', async () => {
+      isDropped = (request) => request > 1;
+
+      await expect(media.inspect(url, 'video/mp4')).rejects.toThrow(
+        MediaToolError,
+      );
+      expect(requests.length).toBeGreaterThan(1);
+    });
+
+    it('should read the file when storage is back', async () => {
+      // Every request of the first reading after the one that opens the file.
+      isDropped = (request) => request > 1 && request <= 4;
+
+      const info = await media.inspect(url, 'video/mp4');
+
+      expect(info.durationSeconds).toBeCloseTo(20, 0);
+    });
   });
 
   it.each([

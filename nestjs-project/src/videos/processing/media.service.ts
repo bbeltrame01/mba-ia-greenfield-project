@@ -50,6 +50,15 @@ const UNREACHED_MEDIA = /partial file/i;
 export class MediaService {
   /** Validates the file and reads its duration and technical data. */
   async inspect(url: string, contentType: string): Promise<MediaInfo> {
+    return confirmInvalid(() => this.readInfo(url, contentType));
+  }
+
+  /** Returns a JPEG. Any video with at least one frame has a thumbnail. */
+  async extractFrame(url: string, durationSeconds: number): Promise<Buffer> {
+    return confirmInvalid(() => this.readFrame(url, durationSeconds));
+  }
+
+  private async readInfo(url: string, contentType: string): Promise<MediaInfo> {
     const stdout = await run(
       'ffprobe',
       [
@@ -75,8 +84,10 @@ export class MediaService {
     };
   }
 
-  /** Returns a JPEG. Any video with at least one frame has a thumbnail. */
-  async extractFrame(url: string, durationSeconds: number): Promise<Buffer> {
+  private async readFrame(
+    url: string,
+    durationSeconds: number,
+  ): Promise<Buffer> {
     const frame = await this.frameAt(url, durationSeconds * THUMBNAIL_POSITION);
     if (frame.length > 0) return frame;
 
@@ -146,6 +157,20 @@ export class MediaService {
     );
     if (end <= 0) throw new InvalidMediaError('File has no duration');
     return end;
+  }
+}
+
+/**
+ * Reads the file again before refusing it. A connection dropped halfway can
+ * look exactly like a broken file, and an invalid file gets no other attempt.
+ * With storage still away, the second reading fails as temporary.
+ */
+async function confirmInvalid<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    if (!(err instanceof InvalidMediaError)) throw err;
+    return read();
   }
 }
 
