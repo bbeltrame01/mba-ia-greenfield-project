@@ -163,7 +163,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 - Create `src/users/users.service.ts` — `UsersService` injecting `Repository<User>`, `Repository<Channel>`, and `DataSource`. Implement `createUserWithChannel(email: string, hashedPassword: string): Promise<User>` — within a `dataSource.transaction()`: (1) create and save User, (2) derive nickname from email prefix via `sanitizeNickname()`, (3) on unique constraint violation for nickname, retry with a random 4-character alphanumeric suffix appended, (4) create and save Channel with `name = nickname` (display name, editable later), (5) return user with channel. Implement `findByEmail(email: string): Promise<User | null>` with `addSelect('user.password')` to include the password field
 - Create `src/users/nickname.util.ts` — export `sanitizeNickname(emailPrefix: string): string` — lowercase, strip all characters except `[a-z0-9_]`, truncate to 46 chars (reserve 4 for suffix), return `'user_' + random(8)` if result is empty. Export `appendRandomSuffix(nickname: string): string` — append `'_' + random(3)` alphanumeric, ensuring total ≤ 50 chars
 - Create `src/auth/dto/register.dto.ts` — `RegisterDto` with `@IsEmail()` email (required) and `@IsString() @MinLength(8) @MaxLength(128)` password (required)
-- Create `src/auth/auth.service.ts` — `AuthService` injecting `UsersService`, `MailService`, and `Repository<VerificationToken>`. Implement `register(dto: RegisterDto): Promise<{ id, email }>` — check email uniqueness (throw `EmailAlreadyExistsException` if exists), hash password with `argon2.hash()`, call `usersService.createUserWithChannel()`, generate confirmation token via `crypto.randomBytes(32)`, store SHA-256 hash in `verification_tokens` with type `email_confirmation` and `expires_at = now + CONFIRMATION_TOKEN_EXPIRATION_HOURS`, send confirmation email with raw hex token, return `{ id, email }`
+- Create `src/auth/auth.service.ts` — `AuthService` injecting `UsersService`, `MailService`, and `Repository<VerificationToken>`. Implement `register(dto: RegisterDto): Promise<{ id, email }>` — check email uniqueness (throw `EmailAlreadyExistsException` if exists), hash password with `argon2.hash()`, call `usersService.createUserWithChannel()`, generate confirmation token via `crypto.randomBytes(32)`, store SHA-256 hash in `verification_tokens` with type `email_confirmation` and `expires_at = now + CONFIRMATION_TOKEN_EXPIRATION_HOURS`, send confirmation email with raw hex token, return `{ id, email }`. If the token or the email fails, delete the token, the channel and the user before rethrowing, so that the same email can be registered again
 - Create `src/auth/auth.controller.ts` — `AuthController` with route prefix `'auth'`. Implement `@Post('register')` calling `authService.register()`, returning 201 with `{ id, email }`
 
 **Tests:**
@@ -312,6 +312,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 - `POST /auth/refresh` with an already-used refresh token beyond the 10-second grace period returns 401 with `TOKEN_REUSE_DETECTED` and all refresh tokens in the same rotation family are revoked
 - `POST /auth/refresh` with an already-used refresh token within the 10-second grace period succeeds — returns a valid access token without triggering family revocation
 - The new refresh token belongs to the same rotation family as the original
+- Simultaneous requests with the same refresh token issue a single new token, and every one of them receives it. Only the hash is stored: the token is signed again from its record (`id`, `family`, `user_id`, `expires_at`), which gives the same string
 
 ---
 
@@ -374,6 +375,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 - `POST /auth/reset-password` with an already-used token returns 401 with `INVALID_TOKEN`
 - After password reset, the user can login with the new password and the old password no longer works
 - Requesting a new password reset invalidates any previous unused reset tokens for that user
+- Simultaneous requests with the same reset token: only one is accepted, the others return 401 with `INVALID_TOKEN`
 
 ---
 
@@ -400,6 +402,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 - The 11th request to any auth endpoint within a 60-second window returns 429 Too Many Requests
 - Non-auth endpoints (e.g., `GET /`) are not rate-limited and continue to respond normally regardless of auth endpoint throttling
 - Rate limiting is per-IP (default `ThrottlerGuard` behavior)
+- Requests that arrive through the frontend are counted by the address of the person, not of the frontend: the frontend forwards `X-Forwarded-For`, and the API believes it only when the sender is listed in `TRUSTED_PROXIES`
 
 ---
 

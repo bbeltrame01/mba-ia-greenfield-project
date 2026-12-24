@@ -16,7 +16,7 @@ beforeAll(async () => {
 function makeRequest(body: Record<string, unknown>) {
   return new Request("http://localhost/api/auth/signup", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.7" },
     body: JSON.stringify(body),
   });
 }
@@ -52,5 +52,17 @@ describe("POST /api/auth/signup", () => {
     );
     const res = await POST(makeRequest({ email: "x@y.z", password: "pw" }));
     expect(res.status).toBe(422);
+  });
+
+  it("forwards the client address so the API limits each person separately", async () => {
+    let forwardedFor: string | null = null;
+    server.use(
+      http.post(`${env.API_URL}/auth/register`, ({ request }) => {
+        forwardedFor = request.headers.get("x-forwarded-for");
+        return HttpResponse.json({ id: "u1", email: "alice@example.com" }, { status: 201 });
+      })
+    );
+    await POST(makeRequest({ email: "alice@example.com", password: "pw" }));
+    expect(forwardedFor).toBe("203.0.113.7");
   });
 });

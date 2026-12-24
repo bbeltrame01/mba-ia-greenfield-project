@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { server } from "@/mocks/server";
 import { http, HttpResponse } from "msw";
@@ -28,7 +30,7 @@ beforeEach(() => {
 function makeRequest(body: Record<string, unknown>) {
   return new Request("http://localhost/api/auth/login", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.7" },
     body: JSON.stringify(body),
   });
 }
@@ -42,6 +44,18 @@ describe("POST /api/auth/login", () => {
     expect(body).not.toHaveProperty("refresh_token");
     // iron-session cookie must be set
     expect(cookieMap.has("streamtube_session")).toBe(true);
+  });
+
+  it("never writes the tokens to the server log", async () => {
+    const spies = (["log", "info", "debug", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {})
+    );
+    await POST(makeRequest({ email: "alice@example.com", password: "pw" }));
+    const logged = inspect(spies.flatMap((spy) => spy.mock.calls), { depth: null });
+    spies.forEach((spy) => spy.mockRestore());
+
+    expect(logged).not.toContain("fixture-access-token");
+    expect(logged).not.toContain("fixture-refresh-token");
   });
 
   it("returns 401 without setting cookie for invalid credentials (reserved trigger uses badrequest@ — upstream override for 401)", async () => {
@@ -80,5 +94,17 @@ describe("POST /api/auth/login", () => {
     const res = await POST(makeRequest({ email: "badrequest@example.com", password: "" }));
     expect(res.status).toBe(400);
     expect(cookieMap.has("streamtube_session")).toBe(false);
+  });
+
+  it("forwards the client address so the API limits each person separately", async () => {
+    let forwardedFor: string | null = null;
+    server.use(
+      http.post(`${env.API_URL}/auth/login`, ({ request }) => {
+        forwardedFor = request.headers.get("x-forwarded-for");
+        return HttpResponse.json({ access_token: "at", refresh_token: "rt" });
+      })
+    );
+    await POST(makeRequest({ email: "alice@example.com", password: "pw" }));
+    expect(forwardedFor).toBe("203.0.113.7");
   });
 });

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import type { ForgotPasswordDto, ApiErrorEnvelope } from "@/lib/api/contracts";
+import { clientAddressHeaders } from "@/lib/api/client-address";
 import { upstream } from "@/lib/api/upstream";
 
 export async function POST(request: Request) {
@@ -8,6 +9,7 @@ export async function POST(request: Request) {
 
   const { error, response } = await upstream.POST("/auth/forgot-password", {
     body: body as never,
+    headers: clientAddressHeaders(request),
   });
 
   if (error) {

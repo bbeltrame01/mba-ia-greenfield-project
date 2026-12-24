@@ -56,4 +56,8 @@ export class ChannelsService {
       .getRepository(Channel)
       .findOneBy({ user_id: userId });
   }
+
+  async deleteByUserId(userId: string): Promise<void> {
+    await this.dataSource.getRepository(Channel).delete({ user_id: userId });
+  }
 }

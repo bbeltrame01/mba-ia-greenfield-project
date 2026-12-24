@@ -118,6 +118,10 @@ This project follows a **strict BFF model**: the browser never talks to the Nest
 - **From the browser (Client Components):** fetch from same-origin Route Handlers only (e.g., `fetch("/api/videos")`). Direct calls to the NestJS API from the browser are forbidden.
 - **From the server (Route Handlers, RSC, Server Actions):** read the upstream URL from `env.API_URL` (see `lib/env.ts`) and fetch from there. The Route Handler is the only layer that knows the backend address.
 
+#### Client address
+
+Every Route Handler that calls the API passes `clientAddressHeaders(request)` (`lib/api/client-address.ts`). Without it, the API sees only the frontend server, and all users share a single rate limit. The API must list the frontend in `TRUSTED_PROXIES`, and in production the reverse proxy in front of the frontend must append the real address to `X-Forwarded-For`: Next.js keeps whatever value the client sent.
+
 #### OpenAPI contract — single source of truth for wire shapes
 
 The upstream API publishes an OpenAPI 3.x spec. **Every wire shape in `next-frontend/` — Route Handler requests/responses, MSW fixtures, BFF↔component types — is derived from that spec via generated types.** No DTO is hand-duplicated on the frontend; if a shape isn't in `paths`, it doesn't exist.

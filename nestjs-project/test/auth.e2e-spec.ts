@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -12,6 +13,8 @@ import { VerificationToken } from '../src/auth/entities/verification-token.entit
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { freezeClock, unfreezeClock } from '../src/test/frozen-clock';
+import { MailService } from '../src/mail/mail.service';
 import { UsersService } from '../src/users/users.service';
 
 describe('Auth (e2e)', () => {
@@ -55,6 +58,8 @@ describe('Auth (e2e)', () => {
     await cleanAllTables(dataSource);
     throttlerStorage.storage.clear();
   });
+
+  afterEach(unfreezeClock);
 
   async function captureConfirmationToken(
     email: string,
@@ -113,6 +118,26 @@ describe('Auth (e2e)', () => {
         .expect(409);
 
       expect(res.body.error).toBe('EMAIL_ALREADY_EXISTS');
+    });
+
+    it('accepts the same email again after the confirmation email failed', async () => {
+      jest
+        .spyOn(app.get(MailService), 'sendConfirmationEmail')
+        .mockRejectedValueOnce(new Error('mail server is down'));
+      const registration = {
+        email: 'retry@example.com',
+        password: 'password123',
+      };
+
+      await request(app.getHttpServer())
+        .post('/auth/register')
+        .send(registration)
+        .expect(500);
+
+      await request(app.getHttpServer())
+        .post('/auth/register')
+        .send(registration)
+        .expect(201);
     });
 
     it('returns 400 with VALIDATION_ERROR on missing email', async () => {
@@ -442,34 +467,22 @@ describe('Auth (e2e)', () => {
       expect(res.body.error).toBe('TOKEN_EXPIRED');
     });
 
-    it('returns 200 with valid access token when reuse is within grace period', async () => {
+    it('returns 200 with the just-issued token when reuse is within grace period', async () => {
+      freezeClock();
       const { refresh_token: token1 } =
         await registerConfirmAndLogin('grace2@example.com');
 
-      await request(app.getHttpServer())
+      const first = await request(app.getHttpServer())
         .post('/auth/refresh')
-        .send({ refresh_token: token1 });
-
-      const res = await request(app.getHttpServer())
+        .send({ refresh_token: token1 })
+        .expect(200);
+      const second = await request(app.getHttpServer())
         .post('/auth/refresh')
         .send({ refresh_token: token1 })
         .expect(200);
 
-      expect(res.body.access_token).toBeDefined();
-
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(token1)
-        .digest('hex');
-      const revokedRecord = await refreshTokenRepository.findOneBy({
-        token_hash: tokenHash,
-      });
-      const activeTokens = await refreshTokenRepository
-        .createQueryBuilder('rt')
-        .where('rt.family = :family', { family: revokedRecord!.family })
-        .andWhere('rt.revoked_at IS NULL')
-        .getMany();
-      expect(activeTokens.length).toBeGreaterThan(0);
+      expect(second.body.access_token).toBeDefined();
+      expect(second.body.refresh_token).toBe(first.body.refresh_token);
     });
 
     it('returns 401 with TOKEN_REUSE_DETECTED when reuse is beyond grace period', async () => {
@@ -486,7 +499,7 @@ describe('Auth (e2e)', () => {
         .digest('hex');
       await refreshTokenRepository.update(
         { token_hash: tokenHash },
-        { revoked_at: new Date(Date.now() - 15_000) },
+        { revoked_at: new Date(0) },
       );
 
       const res = await request(app.getHttpServer())
@@ -701,7 +714,7 @@ describe('Auth (e2e)', () => {
 });
 
 describe('Rate Limiting (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestExpressApplication;
   let dataSource: DataSource;
   let throttlerStorage: ThrottlerStorageService;
 
@@ -710,7 +723,8 @@ describe('Rate Limiting (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleFixture.createNestApplication<NestExpressApplication>();
+    app.set('trust proxy', 'loopback');
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -750,6 +764,43 @@ describe('Rate Limiting (e2e)', () => {
       .post('/auth/forgot-password')
       .send({ email: 'throttle@example.com' })
       .expect(429);
+  });
+
+  function forgotPassword(forwardedFor: string) {
+    return request(app.getHttpServer())
+      .post('/auth/forgot-password')
+      .set('X-Forwarded-For', forwardedFor)
+      .send({ email: 'throttle@example.com' });
+  }
+
+  it('counts each person behind a trusted proxy separately', async () => {
+    for (let i = 0; i < 10; i++) {
+      await forgotPassword('203.0.113.1').expect(204);
+    }
+
+    await forgotPassword('203.0.113.1').expect(429);
+    await forgotPassword('203.0.113.2').expect(204);
+  });
+
+  it('ignores addresses that the person adds before the one the proxy saw', async () => {
+    for (let i = 0; i < 10; i++) {
+      await forgotPassword(`198.51.100.${i}, 203.0.113.1`).expect(204);
+    }
+
+    await forgotPassword('198.51.100.99, 203.0.113.1').expect(429);
+  });
+
+  it('ignores the forwarded address when the sender is not a trusted proxy', async () => {
+    app.set('trust proxy', false);
+    try {
+      for (let i = 0; i < 10; i++) {
+        await forgotPassword(`203.0.113.${i}`).expect(204);
+      }
+
+      await forgotPassword('203.0.113.99').expect(429);
+    } finally {
+      app.set('trust proxy', 'loopback');
+    }
   });
 
   it('does not rate-limit the non-auth GET / endpoint', async () => {

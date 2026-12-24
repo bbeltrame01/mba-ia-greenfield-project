@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import type { LoginDto, LoginTokenPair, ApiErrorEnvelope } from "@/lib/api/contracts";
+import { clientAddressHeaders } from "@/lib/api/client-address";
 import { upstream } from "@/lib/api/upstream";
 import { setSession } from "@/lib/auth/session";
 
@@ -9,8 +10,8 @@ export async function POST(request: Request) {
 
   const { data, error, response } = await upstream.POST("/auth/login", {
     body: body as never,
+    headers: clientAddressHeaders(request),
   });
-  console.log(error, data, response);
   if (error) {
     return NextResponse.json<ApiErrorEnvelope>(error as ApiErrorEnvelope, {
       status: response.status,

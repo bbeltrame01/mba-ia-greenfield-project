@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import authConfig from '../config/auth.config';
 import {
   EmailAlreadyExistsException,
@@ -52,6 +52,7 @@ describe('AuthService — register', () => {
           useValue: {
             findByEmail: jest.fn(),
             createUserWithChannel: jest.fn(),
+            deleteUserWithChannel: jest.fn().mockResolvedValue(undefined),
           },
         },
         {
@@ -65,17 +66,14 @@ describe('AuthService — register', () => {
           useValue: {
             create: jest.fn(),
             save: jest.fn().mockResolvedValue({}),
+            delete: jest.fn().mockResolvedValue({ affected: 1 }),
           },
         },
         {
           provide: getRepositoryToken(RefreshToken),
-          useValue: {
-            create: jest.fn().mockReturnValue({}),
-            save: jest.fn().mockResolvedValue({}),
-            findOne: jest.fn(),
-            createQueryBuilder: jest.fn(),
-          },
+          useValue: {},
         },
+        { provide: DataSource, useValue: {} },
         {
           provide: authConfig.KEY,
           useValue: mockAuthConfig,
@@ -191,6 +189,29 @@ describe('AuthService — register', () => {
     );
   });
 
+  it('undoes the registration and reports the error when the email fails', async () => {
+    usersService.findByEmail.mockResolvedValue(null);
+    usersService.createUserWithChannel.mockResolvedValue({
+      id: 'u1',
+      email: 'new@example.com',
+      channel: { name: 'new' },
+    } as any);
+    verificationTokenRepository.create.mockReturnValue({} as any);
+    mailService.sendConfirmationEmail.mockRejectedValue(new Error('smtp down'));
+
+    await expect(
+      authService.register({
+        email: 'new@example.com',
+        password: 'password123',
+      }),
+    ).rejects.toThrow('smtp down');
+
+    expect(verificationTokenRepository.delete).toHaveBeenCalledWith({
+      user_id: 'u1',
+    });
+    expect(usersService.deleteUserWithChannel).toHaveBeenCalledWith('u1');
+  });
+
   it('returns the user id and email', async () => {
     usersService.findByEmail.mockResolvedValue(null);
     usersService.createUserWithChannel.mockResolvedValue({
@@ -209,7 +230,15 @@ describe('AuthService — register', () => {
   });
 });
 
+const mockManager = {
+  update: jest.fn(),
+  insert: jest.fn(),
+};
+
 function buildTestModule() {
+  mockManager.update.mockReset().mockResolvedValue({ affected: 1 });
+  mockManager.insert.mockReset().mockResolvedValue({});
+
   return Test.createTestingModule({
     imports: [
       JwtModule.register({
@@ -240,6 +269,7 @@ function buildTestModule() {
         useValue: {
           create: jest.fn(),
           save: jest.fn().mockResolvedValue({}),
+          update: jest.fn().mockResolvedValue({ affected: 1 }),
           findOne: jest.fn(),
           createQueryBuilder: jest.fn(),
         },
@@ -247,10 +277,20 @@ function buildTestModule() {
       {
         provide: getRepositoryToken(RefreshToken),
         useValue: {
-          create: jest.fn().mockReturnValue({}),
-          save: jest.fn().mockResolvedValue({}),
+          create: jest.fn((record: Partial<RefreshToken>) => ({ ...record })),
+          insert: jest.fn().mockResolvedValue({}),
           findOne: jest.fn(),
+          findOneBy: jest.fn(),
           createQueryBuilder: jest.fn(),
+        },
+      },
+      {
+        provide: DataSource,
+        useValue: {
+          transaction: jest.fn(
+            (run: (manager: typeof mockManager) => Promise<unknown>) =>
+              run(mockManager),
+          ),
         },
       },
       {
@@ -283,10 +323,11 @@ describe('AuthService — confirm', () => {
       .digest('hex');
     const user = { id: 'u1', is_confirmed: false } as any;
     const record = {
+      id: 'token-id',
       token_hash: tokenHash,
       type: VerificationTokenType.EMAIL_CONFIRMATION,
       used_at: null,
-      expires_at: new Date(Date.now() + 60_000),
+      expires_at: new Date(Date.now() + 3_600_000),
       user,
     } as any;
 
@@ -294,9 +335,11 @@ describe('AuthService — confirm', () => {
 
     await authService.confirm(rawToken);
 
-    expect(record.used_at).toBeInstanceOf(Date);
     expect(user.is_confirmed).toBe(true);
-    expect(verificationTokenRepository.save).toHaveBeenCalledWith(record);
+    expect(verificationTokenRepository.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'token-id' }),
+      { used_at: expect.any(Date) },
+    );
     expect(usersService.save).toHaveBeenCalledWith(user);
   });
 
@@ -314,7 +357,7 @@ describe('AuthService — confirm', () => {
       token_hash: crypto.createHash('sha256').update(rawToken).digest('hex'),
       type: VerificationTokenType.EMAIL_CONFIRMATION,
       used_at: null,
-      expires_at: new Date(Date.now() - 1000),
+      expires_at: new Date(0),
       user: { id: 'u1', is_confirmed: false },
     } as any;
 
@@ -479,7 +522,7 @@ describe('AuthService — login', () => {
     expect(result.refresh_token).toBeDefined();
     expect(typeof result.access_token).toBe('string');
     expect(typeof result.refresh_token).toBe('string');
-    expect(refreshTokenRepository.save).toHaveBeenCalled();
+    expect(refreshTokenRepository.insert).toHaveBeenCalled();
   });
 });
 
@@ -511,7 +554,7 @@ describe('AuthService — refresh', () => {
       family: 'family-uuid',
       user_id: 'u1',
       user: mockUser,
-      expires_at: new Date(Date.now() - 1000),
+      expires_at: new Date(0),
       revoked_at: null,
     } as any;
     refreshTokenRepository.findOne.mockResolvedValue(record);
@@ -521,57 +564,81 @@ describe('AuthService — refresh', () => {
     );
   });
 
-  it('rotates token: revokes old, persists new, returns both tokens', async () => {
-    const record = {
+  function mockStoredToken(revokedAt: Date | null) {
+    refreshTokenRepository.findOne.mockResolvedValue({
+      id: 'token-id',
       token_hash: tokenHash,
       family: 'family-uuid',
       user_id: 'u1',
       user: mockUser,
-      expires_at: new Date(Date.now() + 60_000),
-      revoked_at: null,
-    } as any;
-    refreshTokenRepository.findOne.mockResolvedValue(record);
-    refreshTokenRepository.create.mockReturnValue({} as any);
+      expires_at: new Date(Date.now() + 3_600_000),
+      revoked_at: revokedAt,
+    } as any);
+  }
+
+  it('rotates token: revokes old, persists new, returns both tokens', async () => {
+    mockStoredToken(null);
 
     const result = await authService.refresh(rawToken);
 
-    expect(record.revoked_at).toBeInstanceOf(Date);
-    expect(refreshTokenRepository.save).toHaveBeenCalledWith(record);
-    expect(refreshTokenRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ family: 'family-uuid', user_id: 'u1' }),
+    expect(mockManager.update).toHaveBeenCalledWith(
+      RefreshToken,
+      expect.objectContaining({ id: 'token-id' }),
+      { revoked_at: expect.any(Date) },
+    );
+    expect(mockManager.insert).toHaveBeenCalledWith(
+      RefreshToken,
+      expect.objectContaining({
+        family: 'family-uuid',
+        user_id: 'u1',
+        token_hash: crypto
+          .createHash('sha256')
+          .update(result.refresh_token)
+          .digest('hex'),
+      }),
     );
     expect(result.access_token).toBeDefined();
-    expect(result.refresh_token).toBeDefined();
     expect(result.refresh_token).not.toBe(rawToken);
   });
 
-  it('returns new access token without revoking family when reuse is within grace period', async () => {
-    const revokedAt = new Date(Date.now() - 5_000);
-    const record = {
-      token_hash: tokenHash,
-      family: 'family-uuid',
-      user_id: 'u1',
-      user: mockUser,
-      expires_at: new Date(Date.now() + 60_000),
-      revoked_at: revokedAt,
-    } as any;
-    refreshTokenRepository.findOne.mockResolvedValue(record);
+  it('returns the just-issued token when another request has already rotated', async () => {
+    mockStoredToken(null);
+    const winner = await authService.refresh(rawToken);
+    const issued = mockManager.insert.mock.calls[0][1];
+    mockManager.update.mockResolvedValue({ affected: 0 });
+    refreshTokenRepository.findOneBy.mockResolvedValue(issued);
 
-    const result = await authService.refresh(rawToken);
+    const loser = await authService.refresh(rawToken);
 
-    expect(result.access_token).toBeDefined();
-    expect(result.refresh_token).toBe(rawToken);
+    expect(loser.refresh_token).toBe(winner.refresh_token);
+    expect(mockManager.insert).toHaveBeenCalledTimes(1);
     expect(refreshTokenRepository.createQueryBuilder).not.toHaveBeenCalled();
   });
 
+  it('refuses to recover a token that it cannot sign again', async () => {
+    mockStoredToken(new Date());
+    mockManager.update.mockResolvedValue({ affected: 0 });
+    refreshTokenRepository.findOneBy.mockResolvedValue({
+      id: 'other-id',
+      token_hash: 'signed with another key',
+      family: 'family-uuid',
+      user_id: 'u1',
+      expires_at: new Date(Date.now() + 3_600_000),
+    } as any);
+
+    await expect(authService.refresh(rawToken)).rejects.toThrow(
+      InvalidTokenException,
+    );
+  });
+
   it('revokes entire family and throws TokenReuseDetectedException beyond grace period', async () => {
-    const revokedAt = new Date(Date.now() - 15_000);
+    const revokedAt = new Date(0);
     const record = {
       token_hash: tokenHash,
       family: 'family-uuid',
       user_id: 'u1',
       user: mockUser,
-      expires_at: new Date(Date.now() + 60_000),
+      expires_at: new Date(Date.now() + 3_600_000),
       revoked_at: revokedAt,
     } as any;
     refreshTokenRepository.findOne.mockResolvedValue(record);
@@ -722,7 +789,7 @@ describe('AuthService — resetPassword', () => {
       token_hash: crypto.createHash('sha256').update(rawToken).digest('hex'),
       type: VerificationTokenType.PASSWORD_RESET,
       used_at: null,
-      expires_at: new Date(Date.now() - 1000),
+      expires_at: new Date(0),
       user: { id: 'u1', password: 'oldhash' },
     } as any;
     verificationTokenRepository.findOne.mockResolvedValue(record);
@@ -732,6 +799,25 @@ describe('AuthService — resetPassword', () => {
     ).rejects.toThrow(TokenExpiredException);
   });
 
+  it('refuses the token when another request has just used it', async () => {
+    const user = { id: 'u1', password: 'oldhash' };
+    verificationTokenRepository.findOne.mockResolvedValue({
+      id: 'token-id',
+      expires_at: new Date(Date.now() + 3_600_000),
+      user,
+    } as any);
+    verificationTokenRepository.update.mockResolvedValue({
+      affected: 0,
+    } as any);
+
+    await expect(
+      authService.resetPassword('d'.repeat(64), 'newpassword'),
+    ).rejects.toThrow(InvalidTokenException);
+
+    expect(user.password).toBe('oldhash');
+    expect(usersService.save).not.toHaveBeenCalled();
+  });
+
   it('hashes the new password, marks token used, and revokes refresh tokens', async () => {
     const rawToken = 'd'.repeat(64);
     const user = { id: 'u1', password: 'oldhash' } as any;
@@ -739,7 +825,7 @@ describe('AuthService — resetPassword', () => {
       token_hash: crypto.createHash('sha256').update(rawToken).digest('hex'),
       type: VerificationTokenType.PASSWORD_RESET,
       used_at: null,
-      expires_at: new Date(Date.now() + 60_000),
+      expires_at: new Date(Date.now() + 3_600_000),
       user,
     } as any;
     verificationTokenRepository.findOne.mockResolvedValue(record);
@@ -755,10 +841,9 @@ describe('AuthService — resetPassword', () => {
 
     await authService.resetPassword(rawToken, 'newplaintext');
 
-    expect(record.used_at).toBeInstanceOf(Date);
+    expect(verificationTokenRepository.update).toHaveBeenCalledTimes(1);
     expect(user.password).not.toBe('oldhash');
     expect(user.password).toMatch(/^\$argon2/);
-    expect(verificationTokenRepository.save).toHaveBeenCalledWith(record);
     expect(usersService.save).toHaveBeenCalledWith(user);
     expect(qbMock.where).toHaveBeenCalledWith('user_id = :userId', {
       userId: 'u1',

@@ -63,7 +63,7 @@ describe('VideoReconciliationService (integration)', () => {
   const createStuckVideo = () =>
     createVideo(dataSource, channel, {
       status: VideoStatus.PROCESSING,
-      processing_started_at: new Date(Date.now() - STUCK_AFTER_MS - 60_000),
+      processing_started_at: new Date(Date.now() - 2 * STUCK_AFTER_MS),
     });
 
   it('should publish again a video whose job was lost and restart its deadline', async () => {
