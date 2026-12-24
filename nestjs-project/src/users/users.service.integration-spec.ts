@@ -94,6 +94,26 @@ describe('UsersService (integration)', () => {
     });
   });
 
+  describe('deleteUserWithChannel', () => {
+    it('removes only the given user and their channel', async () => {
+      const user = await usersService.createUserWithChannel(
+        'gone@example.com',
+        'hashed',
+      );
+      const other = await usersService.createUserWithChannel(
+        'kept@example.com',
+        'hashed',
+      );
+
+      await usersService.deleteUserWithChannel(user.id);
+
+      const users = await userRepository.find();
+      const channels = await channelRepository.find();
+      expect(users.map(({ id }) => id)).toEqual([other.id]);
+      expect(channels.map(({ user_id }) => user_id)).toEqual([other.id]);
+    });
+  });
+
   describe('findByEmail', () => {
     it('returns null when user does not exist', async () => {
       const result = await usersService.findByEmail('nobody@example.com');

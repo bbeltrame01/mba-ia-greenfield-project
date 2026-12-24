@@ -32,6 +32,11 @@ export class UsersService {
     }
   }
 
+  async deleteUserWithChannel(userId: string): Promise<void> {
+    await this.channelsService.deleteByUserId(userId);
+    await this.userRepository.delete(userId);
+  }
+
   private async insertUser(email: string, password: string): Promise<User> {
     try {
       return await this.userRepository.save(

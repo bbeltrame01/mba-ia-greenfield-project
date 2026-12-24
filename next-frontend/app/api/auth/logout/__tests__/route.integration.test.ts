@@ -14,7 +14,7 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
-let POST: () => Promise<Response>;
+let POST: (req: Request) => Promise<Response>;
 
 beforeAll(async () => {
   ({ POST } = await import("@/app/api/auth/logout/route"));
@@ -33,9 +33,16 @@ beforeEach(async () => {
   });
 });
 
+function makeRequest() {
+  return new Request("http://localhost/api/auth/logout", {
+    method: "POST",
+    headers: { "x-forwarded-for": "203.0.113.7" },
+  });
+}
+
 describe("POST /api/auth/logout", () => {
   it("returns 204 and destroys the session on success", async () => {
-    const res = await POST();
+    const res = await POST(makeRequest());
     expect(res.status).toBe(204);
 
     const session = await getSession();
@@ -48,10 +55,22 @@ describe("POST /api/auth/logout", () => {
         new HttpResponse(null, { status: 401 })
       )
     );
-    const res = await POST();
+    const res = await POST(makeRequest());
     expect(res.status).toBe(204);
 
     const session = await getSession();
     expect(session.isLoggedIn).toBeFalsy();
+  });
+
+  it("forwards the client address so the API limits each person separately", async () => {
+    let forwardedFor: string | null = null;
+    server.use(
+      http.post(`${env.API_URL}/auth/logout`, ({ request }) => {
+        forwardedFor = request.headers.get("x-forwarded-for");
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    await POST(makeRequest());
+    expect(forwardedFor).toBe("203.0.113.7");
   });
 });

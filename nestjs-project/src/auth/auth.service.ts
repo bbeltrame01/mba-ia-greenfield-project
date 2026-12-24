@@ -5,7 +5,7 @@ import type { ConfigType } from '@nestjs/config';
 import type { StringValue } from 'ms';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import authConfig from '../config/auth.config';
 import {
   EmailAlreadyExistsException,
@@ -16,6 +16,7 @@ import {
   TokenReuseDetectedException,
 } from '../common/exceptions/domain.exception';
 import { MailService } from '../mail/mail.service';
+import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -49,6 +50,7 @@ export class AuthService {
     private readonly verificationTokenRepository: Repository<VerificationToken>,
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepository: Repository<RefreshToken>,
+    private readonly dataSource: DataSource,
     @Inject(authConfig.KEY)
     private readonly authCfg: ConfigType<typeof authConfig>,
   ) {}
@@ -65,16 +67,15 @@ export class AuthService {
       hashedPassword,
     );
 
-    const rawToken = await this.createVerificationToken(
-      user.id,
-      VerificationTokenType.EMAIL_CONFIRMATION,
-      this.authCfg.confirmationTokenExpirationHours,
-    );
-    await this.mailService.sendConfirmationEmail(
-      user.email,
-      user.channel.name,
-      rawToken,
-    );
+    try {
+      await this.sendConfirmation(user);
+    } catch (err) {
+      // The client is told that the registration failed: the email has to stay
+      // free for the next attempt.
+      await this.verificationTokenRepository.delete({ user_id: user.id });
+      await this.usersService.deleteUserWithChannel(user.id);
+      throw err;
+    }
 
     return { id: user.id, email: user.email };
   }
@@ -96,39 +97,22 @@ export class AuthService {
       throw new EmailNotConfirmedException();
     }
 
-    const family = crypto.randomUUID();
-    const refreshToken = this.generateRefreshToken(user.id, family);
-    const tokenHash = this.hashToken(refreshToken);
-    const expiresAt = new Date(
-      Date.now() + jwtExpirationToMs(this.authCfg.jwtRefreshExpiration),
-    );
-
-    const refreshTokenRecord = this.refreshTokenRepository.create({
-      token_hash: tokenHash,
-      family,
-      user_id: user.id,
-      expires_at: expiresAt,
-      revoked_at: null,
-    });
-    await this.refreshTokenRepository.save(refreshTokenRecord);
+    const refreshToken = this.buildRefreshToken(user.id, crypto.randomUUID());
+    await this.refreshTokenRepository.insert(refreshToken);
 
     return {
       access_token: this.generateAccessToken(user.id, user.email),
-      refresh_token: refreshToken,
+      refresh_token: this.signRefreshToken(refreshToken),
     };
   }
 
   async confirm(token: string): Promise<void> {
-    const record = await this.consumeVerificationToken(
+    const user = await this.consumeVerificationToken(
       token,
       VerificationTokenType.EMAIL_CONFIRMATION,
     );
-    record.user.is_confirmed = true;
-
-    await Promise.all([
-      this.verificationTokenRepository.save(record),
-      this.usersService.save(record.user),
-    ]);
+    user.is_confirmed = true;
+    await this.usersService.save(user);
   }
 
   async resendConfirmation(email: string): Promise<void> {
@@ -142,16 +126,7 @@ export class AuthService {
       VerificationTokenType.EMAIL_CONFIRMATION,
     );
 
-    const rawToken = await this.createVerificationToken(
-      user.id,
-      VerificationTokenType.EMAIL_CONFIRMATION,
-      this.authCfg.confirmationTokenExpirationHours,
-    );
-    await this.mailService.sendConfirmationEmail(
-      user.email,
-      user.channel.name,
-      rawToken,
-    );
+    await this.sendConfirmation(user);
   }
 
   async refresh(
@@ -174,25 +149,10 @@ export class AuthService {
       throw new TokenExpiredException();
     }
 
-    if (record.revoked_at !== null) {
-      const elapsedMs = now.getTime() - record.revoked_at.getTime();
-
-      if (elapsedMs <= TOKEN_REUSE_GRACE_PERIOD_MS) {
-        const activeInFamily = await this.refreshTokenRepository.findOne({
-          where: { family: record.family, revoked_at: IsNull() },
-        });
-        if (!activeInFamily) {
-          throw new InvalidTokenException();
-        }
-        return {
-          access_token: this.generateAccessToken(
-            record.user_id,
-            record.user.email,
-          ),
-          refresh_token: rawToken,
-        };
-      }
-
+    if (
+      record.revoked_at !== null &&
+      now.getTime() - record.revoked_at.getTime() > TOKEN_REUSE_GRACE_PERIOD_MS
+    ) {
       await this.refreshTokenRepository
         .createQueryBuilder()
         .update(RefreshToken)
@@ -203,33 +163,11 @@ export class AuthService {
       throw new TokenReuseDetectedException();
     }
 
-    record.revoked_at = now;
-
-    const newRefreshToken = this.generateRefreshToken(
-      record.user_id,
-      record.family,
-    );
-    const newTokenHash = this.hashToken(newRefreshToken);
-    const expiresAt = new Date(
-      now.getTime() + jwtExpirationToMs(this.authCfg.jwtRefreshExpiration),
-    );
-
-    const newRecord = this.refreshTokenRepository.create({
-      token_hash: newTokenHash,
-      family: record.family,
-      user_id: record.user_id,
-      expires_at: expiresAt,
-      revoked_at: null,
-    });
-
-    await Promise.all([
-      this.refreshTokenRepository.save(record),
-      this.refreshTokenRepository.save(newRecord),
-    ]);
-
     return {
       access_token: this.generateAccessToken(record.user_id, record.user.email),
-      refresh_token: newRefreshToken,
+      refresh_token:
+        (await this.rotateRefreshToken(record, now)) ??
+        (await this.recoverActiveRefreshToken(record.family)),
     };
   }
 
@@ -257,18 +195,14 @@ export class AuthService {
   }
 
   async resetPassword(token: string, newPassword: string): Promise<void> {
-    const record = await this.consumeVerificationToken(
+    const user = await this.consumeVerificationToken(
       token,
       VerificationTokenType.PASSWORD_RESET,
     );
-    record.user.password = await argon2.hash(newPassword);
+    user.password = await argon2.hash(newPassword);
+    await this.usersService.save(user);
 
-    await Promise.all([
-      this.verificationTokenRepository.save(record),
-      this.usersService.save(record.user),
-    ]);
-
-    await this.logout(record.user.id);
+    await this.logout(user.id);
   }
 
   async logout(userId: string): Promise<void> {
@@ -288,9 +222,76 @@ export class AuthService {
     );
   }
 
-  private generateRefreshToken(userId: string, family: string): string {
+  /** Returns null when another request has already revoked the token. */
+  private async rotateRefreshToken(
+    current: RefreshToken,
+    now: Date,
+  ): Promise<string | null> {
+    const next = this.buildRefreshToken(current.user_id, current.family);
+
+    const rotated = await this.dataSource.transaction(async (manager) => {
+      const { affected } = await manager.update(
+        RefreshToken,
+        { id: current.id, revoked_at: IsNull() },
+        { revoked_at: now },
+      );
+      if (!affected) return false;
+      await manager.insert(RefreshToken, next);
+      return true;
+    });
+
+    return rotated ? this.signRefreshToken(next) : null;
+  }
+
+  /** Gives the just-issued token to a request that lost the race to rotate. */
+  private async recoverActiveRefreshToken(family: string): Promise<string> {
+    const active = await this.refreshTokenRepository.findOneBy({
+      family,
+      revoked_at: IsNull(),
+    });
+    if (!active) {
+      throw new InvalidTokenException();
+    }
+
+    const token = this.signRefreshToken(active);
+    // Differs only if the token was issued under another key or expiration.
+    if (this.hashToken(token) !== active.token_hash) {
+      throw new InvalidTokenException();
+    }
+    return token;
+  }
+
+  private buildRefreshToken(userId: string, family: string): RefreshToken {
+    const issuedAtMs = Math.floor(Date.now() / 1000) * 1000;
+    const record = this.refreshTokenRepository.create({
+      id: crypto.randomUUID(),
+      family,
+      user_id: userId,
+      expires_at: new Date(
+        issuedAtMs + jwtExpirationToMs(this.authCfg.jwtRefreshExpiration),
+      ),
+      revoked_at: null,
+    });
+    record.token_hash = this.hashToken(this.signRefreshToken(record));
+    return record;
+  }
+
+  /**
+   * Every claim comes from the record, so signing it again gives the same token.
+   * That is how it can be delivered twice while only its hash is stored.
+   */
+  private signRefreshToken(record: RefreshToken): string {
+    const issuedAtMs =
+      record.expires_at.getTime() -
+      jwtExpirationToMs(this.authCfg.jwtRefreshExpiration);
+
     return this.jwtService.sign(
-      { sub: userId, family, jti: crypto.randomUUID() },
+      {
+        sub: record.user_id,
+        family: record.family,
+        jti: record.id,
+        iat: issuedAtMs / 1000,
+      },
       {
         secret: this.authCfg.jwtRefreshSecret,
         expiresIn: this.authCfg.jwtRefreshExpiration as StringValue,
@@ -305,7 +306,7 @@ export class AuthService {
   private async consumeVerificationToken(
     token: string,
     type: VerificationTokenType,
-  ): Promise<VerificationToken> {
+  ): Promise<User> {
     const record = await this.verificationTokenRepository.findOne({
       where: { token_hash: this.hashToken(token), type, used_at: IsNull() },
       relations: ['user'],
@@ -319,8 +320,28 @@ export class AuthService {
       throw new TokenExpiredException();
     }
 
-    record.used_at = new Date();
-    return record;
+    // Simultaneous requests can all find the token; only one gets to use it.
+    const { affected } = await this.verificationTokenRepository.update(
+      { id: record.id, used_at: IsNull() },
+      { used_at: new Date() },
+    );
+    if (!affected) {
+      throw new InvalidTokenException();
+    }
+    return record.user;
+  }
+
+  private async sendConfirmation(user: User): Promise<void> {
+    const rawToken = await this.createVerificationToken(
+      user.id,
+      VerificationTokenType.EMAIL_CONFIRMATION,
+      this.authCfg.confirmationTokenExpirationHours,
+    );
+    await this.mailService.sendConfirmationEmail(
+      user.email,
+      user.channel.name,
+      rawToken,
+    );
   }
 
   private async invalidateActiveVerificationTokens(

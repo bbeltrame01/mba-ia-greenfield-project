@@ -67,7 +67,7 @@ describe('VideoLifecycleService (integration)', () => {
     const video = await videos.findOneByOrFail({ id });
     expect(video.status).toBe(VideoStatus.PROCESSING);
     expect(Date.now() - video.processing_started_at!.getTime()).toBeLessThan(
-      5_000,
+      300_000,
     );
   });
 

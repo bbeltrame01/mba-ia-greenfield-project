@@ -40,6 +40,18 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
   });
 });
 
+describe('envValidationSchema — TRUSTED_PROXIES', () => {
+  it('should trust nobody by default', () => {
+    const { value, error } = validate({});
+    expect(error).toBeUndefined();
+    expect(value.TRUSTED_PROXIES).toBe('');
+  });
+
+  it('should accept an empty value', () => {
+    expect(validate({ TRUSTED_PROXIES: '' }).error).toBeUndefined();
+  });
+});
+
 describe('envValidationSchema — storage, queue and metrics', () => {
   it.each(['S3_ACCESS_KEY', 'S3_SECRET_KEY'])(
     'should reject the environment without %s',

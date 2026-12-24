@@ -4,7 +4,7 @@ import { ConfigModule, ConfigType } from '@nestjs/config';
 import type { StringValue } from 'ms';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import appConfig from '../config/app.config';
 import authConfig from '../config/auth.config';
 import mailConfig from '../config/mail.config';
@@ -24,7 +24,9 @@ import {
   cleanAllTables,
   createTestDataSource,
 } from '../test/create-test-data-source';
+import { freezeClock, unfreezeClock } from '../test/frozen-clock';
 import { clearMailpitMessages } from '../test/mailpit';
+import { TOKEN_REUSE_GRACE_PERIOD_MS } from './auth.constants';
 import { AuthService } from './auth.service';
 import { RefreshToken } from './entities/refresh-token.entity';
 import {
@@ -179,6 +181,24 @@ describe('AuthService — register (integration)', () => {
     });
     expect(token!.token_hash).toBe(expectedHash);
   });
+
+  it('undoes the registration when the confirmation email cannot be sent', async () => {
+    const dto = { email: 'nomail@example.com', password: 'password123' };
+    jest
+      .spyOn((authService as any).mailService, 'sendConfirmationEmail')
+      .mockRejectedValueOnce(new Error('mail server is down'));
+
+    await expect(authService.register(dto)).rejects.toThrow(
+      'mail server is down',
+    );
+
+    expect(await userRepository.count()).toBe(0);
+    expect(await dataSource.getRepository(Channel).count()).toBe(0);
+    expect(await verificationTokenRepository.count()).toBe(0);
+    await expect(authService.register(dto)).resolves.toMatchObject({
+      email: dto.email,
+    });
+  });
 });
 
 describe('AuthService — confirm (integration)', () => {
@@ -243,7 +263,7 @@ describe('AuthService — confirm (integration)', () => {
       .digest('hex');
     await verificationTokenRepository.update(
       { token_hash: tokenHash },
-      { expires_at: new Date(Date.now() - 1000) },
+      { expires_at: new Date(0) },
     );
 
     await expect(authService.confirm(capturedToken)).rejects.toThrow(
@@ -404,7 +424,10 @@ describe('AuthService — refresh (integration)', () => {
   beforeEach(async () => {
     await cleanAllTables(dataSource);
     await clearMailpitMessages();
+    freezeClock();
   });
+
+  afterEach(unfreezeClock);
 
   it('rotates token: revokes old token and persists new token in DB', async () => {
     const { refreshToken: token1 } = await registerConfirmAndLogin(
@@ -446,29 +469,70 @@ describe('AuthService — refresh (integration)', () => {
     expect(payload.email).toBe('jwtrefresh@example.com');
   });
 
-  it('returns valid access token within grace period without revoking family', async () => {
+  function findActiveTokens(): Promise<RefreshToken[]> {
+    return refreshTokenRepository.findBy({ revoked_at: IsNull() });
+  }
+
+  it('returns the just-issued token when the old one is reused within the grace period', async () => {
     const { refreshToken: token1 } = await registerConfirmAndLogin(
       authService,
       'grace@example.com',
       'password123',
     );
 
+    const { refresh_token: token2 } = await authService.refresh(token1);
+    const reused = await authService.refresh(token1);
+
+    expect(reused.access_token).toBeDefined();
+    expect(reused.refresh_token).toBe(token2);
+    expect(await findActiveTokens()).toHaveLength(1);
+  });
+
+  it('issues a single new token when the same one is refreshed simultaneously', async () => {
+    const { refreshToken: token1 } = await registerConfirmAndLogin(
+      authService,
+      'simultaneous@example.com',
+      'password123',
+    );
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => authService.refresh(token1)),
+    );
+
+    const issued = new Set(results.map((result) => result.refresh_token));
+    expect(issued.size).toBe(1);
+    expect(issued.has(token1)).toBe(false);
+    expect(await findActiveTokens()).toHaveLength(1);
+  });
+
+  it('keeps the session of a client that lost the race after the grace period', async () => {
+    const { refreshToken: token1 } = await registerConfirmAndLogin(
+      authService,
+      'two-tabs@example.com',
+      'password123',
+    );
     await authService.refresh(token1);
+    const secondTab = await authService.refresh(token1);
 
-    const hash1 = crypto.createHash('sha256').update(token1).digest('hex');
-    const revokedRecord = await refreshTokenRepository.findOneBy({
-      token_hash: hash1,
-    });
-    const family = revokedRecord!.family;
+    jest.setSystemTime(Date.now() + 2 * TOKEN_REUSE_GRACE_PERIOD_MS);
 
-    const { access_token } = await authService.refresh(token1);
-    expect(access_token).toBeDefined();
+    await expect(
+      authService.refresh(secondTab.refresh_token),
+    ).resolves.toHaveProperty('refresh_token');
+  });
 
-    const activeTokens = await refreshTokenRepository.findBy({
-      family,
-      revoked_at: null,
-    } as any);
-    expect(activeTokens.length).toBeGreaterThan(0);
+  it('does not reopen the session when the old token is reused right after logout', async () => {
+    const { userId, refreshToken: token1 } = await registerConfirmAndLogin(
+      authService,
+      'grace-logout@example.com',
+      'password123',
+    );
+    await authService.refresh(token1);
+    await authService.logout(userId);
+
+    await expect(authService.refresh(token1)).rejects.toThrow(
+      InvalidTokenException,
+    );
   });
 
   it('revokes entire family and throws when reuse is detected beyond grace period', async () => {
@@ -488,7 +552,7 @@ describe('AuthService — refresh (integration)', () => {
 
     await refreshTokenRepository.update(
       { token_hash: hash1 },
-      { revoked_at: new Date(Date.now() - 15_000) },
+      { revoked_at: new Date(0) },
     );
 
     await expect(authService.refresh(token1)).rejects.toThrow(
@@ -742,7 +806,7 @@ describe('AuthService — resetPassword (integration)', () => {
       .digest('hex');
     await verificationTokenRepository.update(
       { token_hash: tokenHash },
-      { expires_at: new Date(Date.now() - 1000) },
+      { expires_at: new Date(0) },
     );
 
     await expect(
@@ -761,6 +825,34 @@ describe('AuthService — resetPassword (integration)', () => {
     await expect(
       authService.resetPassword(resetToken, 'anotherpassword'),
     ).rejects.toThrow(InvalidTokenException);
+  });
+
+  it('accepts only one of several simultaneous resets with the same token', async () => {
+    const email = 'race-reset@example.com';
+    const { resetToken } = await registerConfirmAndRequestReset(
+      email,
+      'oldpassword',
+    );
+    const passwords = ['newpassword1', 'newpassword2', 'newpassword3'];
+
+    const results = await Promise.allSettled(
+      passwords.map((password) =>
+        authService.resetPassword(resetToken, password),
+      ),
+    );
+
+    const accepted = passwords.filter(
+      (_, index) => results[index].status === 'fulfilled',
+    );
+    expect(accepted).toHaveLength(1);
+    expect(
+      results
+        .filter((result) => result.status === 'rejected')
+        .every((result) => result.reason instanceof InvalidTokenException),
+    ).toBe(true);
+    await expect(
+      authService.login({ email, password: accepted[0] }),
+    ).resolves.toHaveProperty('access_token');
   });
 
   it('allows login with the new password and rejects the old one', async () => {
