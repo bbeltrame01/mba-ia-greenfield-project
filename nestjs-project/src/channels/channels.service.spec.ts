@@ -31,9 +31,7 @@ function makeUniqueError(): QueryFailedError {
 }
 
 function makeDataSource(manager: any): any {
-  return {
-    transaction: jest.fn((cb: (manager: any) => Promise<any>) => cb(manager)),
-  };
+  return { manager };
 }
 
 describe('ChannelsService', () => {
