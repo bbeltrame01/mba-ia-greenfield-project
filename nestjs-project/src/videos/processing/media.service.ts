@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { Injectable } from '@nestjs/common';
 import type { VideoMetadata } from '../videos.types';
+import { endsBeforeAnnounced, type FileRange } from './container-size.util';
 import { InvalidMediaError, MediaToolError } from './media.errors';
 import { parseProbe, type ProbeOutput } from './probe-parser.util';
 
@@ -13,7 +14,7 @@ const PROBE_TIMEOUT_MS = 2 * 60_000;
 const FRAME_TIMEOUT_MS = 5 * 60_000;
 /** Reads the whole file, so it must fit a 10GB one. */
 const PACKET_SCAN_TIMEOUT_MS = 30 * 60_000;
-const NETWORK_TIMEOUT_US = 30_000_000;
+const NETWORK_TIMEOUT_MS = 30_000;
 
 /** Position of the thumbnail: past openings and black first frames. */
 const THUMBNAIL_POSITION = 0.1;
@@ -31,7 +32,7 @@ const INPUT_RESTRICTIONS = [
   '-format_whitelist',
   'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm',
   '-rw_timeout',
-  String(NETWORK_TIMEOUT_US),
+  String(NETWORK_TIMEOUT_MS * 1_000),
 ];
 
 const NETWORK_FAILURE =
@@ -77,6 +78,11 @@ export class MediaService {
       JSON.parse(stdout.toString()) as ProbeOutput,
       contentType,
     );
+    const isCut = await endsBeforeAnnounced(contentType, (offset, length) =>
+      readRange(url, offset, length),
+    );
+    if (isCut)
+      throw new InvalidMediaError('File ends before the media it announces');
 
     return {
       metadata,
@@ -172,6 +178,32 @@ async function confirmInvalid<T>(read: () => Promise<T>): Promise<T> {
     if (!(err instanceof InvalidMediaError)) throw err;
     return read();
   }
+}
+
+/** Errors carry only the status or the cause: the URL gives access to the file. */
+async function readRange(
+  url: string,
+  offset: number,
+  length: number,
+): Promise<FileRange> {
+  let status: number;
+  try {
+    const response = await fetch(url, {
+      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+      signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS),
+    });
+    status = response.status;
+    const total = /\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+    if (status === 206 && total)
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        fileSize: Number(total[1]),
+      };
+    await response.body?.cancel();
+  } catch (err) {
+    throw new MediaToolError(`Storage did not answer: ${(err as Error).name}`);
+  }
+  throw new MediaToolError(`Storage refused a range with status ${status}`);
 }
 
 /**

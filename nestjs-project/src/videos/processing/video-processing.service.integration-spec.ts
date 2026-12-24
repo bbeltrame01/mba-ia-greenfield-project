@@ -10,7 +10,7 @@ import { DatabaseModule } from '../../database/database.module';
 import { QueueModule } from '../../queue/queue.module';
 import { StorageService } from '../../storage/storage.service';
 import { cleanAllTables } from '../../test/create-test-data-source';
-import { createMp4 } from '../../test/media-fixtures';
+import { createFaststartMp4, createMp4 } from '../../test/media-fixtures';
 import { SILENT_LOGGER } from '../../test/silent-logger';
 import { resetTestBucket } from '../../test/storage';
 import { createChannel, createVideo } from '../../test/video-fixtures';
@@ -21,7 +21,7 @@ import {
   VIDEO_RECONCILIATION_QUEUE,
 } from '../lifecycle/video-queue.constants';
 import { VideoErrorCode, VideoStatus } from '../videos.constants';
-import { MediaToolError } from './media.errors';
+import { InvalidMediaError, MediaToolError } from './media.errors';
 import { VideoProcessingModule } from './video-processing.module';
 import { VideoProcessingService } from './video-processing.service';
 import { VideoReconciliationProcessor } from './video-reconciliation.processor';
@@ -68,9 +68,12 @@ describe('VideoProcessingModule (integration)', () => {
     await module.close();
   });
 
-  async function createStoredVideo(status = VideoStatus.PROCESSING) {
+  async function createStoredVideo(
+    status = VideoStatus.PROCESSING,
+    file = mp4,
+  ) {
     const video = await createVideo(dataSource, channel, { status });
-    await storage.putObject(video.storage_key, mp4, 'video/mp4');
+    await storage.putObject(video.storage_key, file, 'video/mp4');
     return video;
   }
   const thumbnailSize = (id: string) =>
@@ -126,6 +129,18 @@ describe('VideoProcessingModule (integration)', () => {
 
       const video = await videos.findOneByOrFail({ id });
       expect(video.status).toBe(VideoStatus.PROCESSING);
+    });
+
+    it('should refuse a stored video whose end is missing', async () => {
+      const file = createFaststartMp4();
+      const { id } = await createStoredVideo(
+        VideoStatus.PROCESSING,
+        file.subarray(0, file.length / 2),
+      );
+
+      await expect(processing.process(id)).rejects.toThrow(InvalidMediaError);
+
+      await expect(thumbnailSize(id)).resolves.toBeNull();
     });
 
     it('should not revive a video that went to error during the processing', async () => {
