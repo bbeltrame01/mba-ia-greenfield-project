@@ -12,6 +12,7 @@ import { VerificationToken } from '../src/auth/entities/verification-token.entit
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { UsersService } from '../src/users/users.service';
 
 describe('Auth (e2e)', () => {
   let app: INestApplication<App>;
@@ -152,6 +153,47 @@ describe('Auth (e2e)', () => {
         .expect(400);
 
       expect(res.body.error).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  describe('simultaneous registrations', () => {
+    // Otherwise supertest opens and closes a server for each request, which
+    // breaks the requests that run at the same time.
+    beforeAll(async () => {
+      await app.listen(0);
+    });
+
+    const register = (email: string) =>
+      request(app.getHttpServer())
+        .post('/auth/register')
+        .send({ email, password: 'password123' });
+
+    it('creates a single user when the same email is sent twice at once', async () => {
+      const responses = await Promise.all([
+        register('twice@example.com'),
+        register('twice@example.com'),
+      ]);
+
+      expect(responses.filter(({ status }) => status === 201)).toHaveLength(1);
+      const [{ users, channels }] = await dataSource.query<
+        { users: string; channels: string }[]
+      >(
+        `SELECT (SELECT count(*) FROM users) AS users,
+                (SELECT count(*) FROM channels) AS channels`,
+      );
+      expect({ users, channels }).toEqual({ users: '1', channels: '1' });
+    });
+
+    it('returns 409 when the email is registered between the check and the insert', async () => {
+      await register('twice@example.com');
+      // What the second request sees when both check at the same time.
+      jest
+        .spyOn(app.get(UsersService, { strict: false }), 'findByEmail')
+        .mockResolvedValueOnce(null);
+
+      const { status } = await register('twice@example.com');
+
+      expect(status).toBe(409);
     });
   });
 

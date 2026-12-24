@@ -15,6 +15,7 @@ export interface ProcessVideoJobData {
 export type ProcessingJobState = 'live' | 'finished' | 'missing';
 
 const FAILED_JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+const CONNECTION_TIMEOUT_MS = 2_000;
 
 @Injectable()
 export class VideoQueueService {
@@ -31,6 +32,7 @@ export class VideoQueueService {
 
   /** The video id is the job id, so publishing again never duplicates a job. */
   async publish(videoId: string): Promise<void> {
+    await this.waitForConnection();
     await this.queue.add(
       PROCESS_VIDEO_JOB,
       { videoId },
@@ -43,6 +45,26 @@ export class VideoQueueService {
         removeOnFail: { age: FAILED_JOB_RETENTION_SECONDS },
       },
     );
+  }
+
+  /**
+   * When Redis is down since the process started, BullMQ waits for the first
+   * connection with no time limit, whatever the connection options. The wait
+   * comes before `add`, so giving up never leaves a job to be published later.
+   */
+  private async waitForConnection(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('Redis is unreachable')),
+        CONNECTION_TIMEOUT_MS,
+      );
+    });
+    try {
+      await Promise.race([this.queue.waitUntilReady(), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async getState(videoId: string): Promise<ProcessingJobState> {

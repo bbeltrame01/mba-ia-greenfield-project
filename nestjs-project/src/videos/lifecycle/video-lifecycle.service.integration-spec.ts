@@ -97,6 +97,49 @@ describe('VideoLifecycleService (integration)', () => {
     });
   });
 
+  it('should let only one of two simultaneous results win, without mixing them', async () => {
+    const { id } = await createVideo(dataSource, channel, {
+      status: VideoStatus.PROCESSING,
+    });
+
+    const [ready, error] = await Promise.all([
+      lifecycle.markReady(id, RESULT),
+      lifecycle.markError(id, VideoErrorCode.PROCESSING_FAILED),
+    ]);
+
+    expect(ready).toBe(!error);
+    await expect(videos.findOneByOrFail({ id })).resolves.toMatchObject(
+      ready
+        ? { status: VideoStatus.READY, error_code: null }
+        : { status: VideoStatus.ERROR, metadata: null, thumbnail_key: null },
+    );
+  });
+
+  it('should clear the deadline when the processing is undone', async () => {
+    const { id } = await createVideo(dataSource, channel);
+    await lifecycle.startProcessing(id);
+
+    await expect(lifecycle.returnToDraft(id)).resolves.toBe(true);
+
+    await expect(videos.findOneByOrFail({ id })).resolves.toMatchObject({
+      status: VideoStatus.DRAFT,
+      processing_started_at: null,
+    });
+    await expect(lifecycle.startProcessing(id)).resolves.toBe(true);
+  });
+
+  it('should change only the video of the call', async () => {
+    const [target, other] = [
+      await createVideo(dataSource, channel),
+      await createVideo(dataSource, channel),
+    ];
+
+    await lifecycle.startProcessing(target.id);
+
+    const { status } = await videos.findOneByOrFail({ id: other.id });
+    expect(status).toBe(VideoStatus.DRAFT);
+  });
+
   it.each([VideoStatus.DRAFT, VideoStatus.READY, VideoStatus.ERROR])(
     'should not finish or undo the processing of a video in %s',
     async (status) => {

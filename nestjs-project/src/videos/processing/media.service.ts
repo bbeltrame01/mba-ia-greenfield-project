@@ -38,6 +38,13 @@ const NETWORK_FAILURE =
   /connection (refused|reset|timed out)|server returned|http error|input\/output error|stream ends prematurely|failed to resolve|network is unreachable|timed out/i;
 const INVALID_FILE =
   /invalid data found|format not on whitelist|moov atom not found|does not contain any stream|decoder .* not found|decoding requested, but no decoder|could not find codec parameters/i;
+/** The header is valid but no media came after it. */
+const NO_MEDIA = /cannot determine format of input stream/i;
+/**
+ * FFmpeg could not reach media that the header announces. A dropped connection
+ * leaves no other trace, so the file cannot be blamed for `NO_MEDIA`.
+ */
+const UNREACHED_MEDIA = /partial file/i;
 
 @Injectable()
 export class MediaService {
@@ -182,13 +189,18 @@ function run(
   });
 }
 
-/** A network failure can also look like broken data, so it is checked first. */
 function toError(command: string, stderr: string): Error {
   // Signed URLs give access to the file and must not reach logs or the queue.
   const detail = stderr.replace(/https?:\/\/\S+/g, '[url]').trim();
   const message = `${command} failed: ${detail || 'no details'}`;
-  const isInvalid = INVALID_FILE.test(stderr) && !NETWORK_FAILURE.test(stderr);
-  return isInvalid
+  return isInvalidFile(stderr)
     ? new InvalidMediaError(message)
     : new MediaToolError(message);
+}
+
+/** A network failure can also look like broken data, so it is checked first. */
+function isInvalidFile(stderr: string): boolean {
+  if (NETWORK_FAILURE.test(stderr)) return false;
+  if (INVALID_FILE.test(stderr)) return true;
+  return NO_MEDIA.test(stderr) && !UNREACHED_MEDIA.test(stderr);
 }

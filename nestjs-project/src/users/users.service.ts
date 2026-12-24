@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
+import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors.util';
+import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
 import { User } from './entities/user.entity';
 
 @Injectable()
@@ -15,11 +17,7 @@ export class UsersService {
     email: string,
     hashedPassword: string,
   ): Promise<User> {
-    const user = this.userRepository.create({
-      email,
-      password: hashedPassword,
-    });
-    const savedUser = await this.userRepository.save(user);
+    const savedUser = await this.insertUser(email, hashedPassword);
 
     try {
       const channel = await this.channelsService.createChannel(
@@ -30,6 +28,19 @@ export class UsersService {
       return savedUser;
     } catch (err) {
       await this.userRepository.delete(savedUser.id);
+      throw err;
+    }
+  }
+
+  private async insertUser(email: string, password: string): Promise<User> {
+    try {
+      return await this.userRepository.save(
+        this.userRepository.create({ email, password }),
+      );
+    } catch (err) {
+      // A simultaneous registration can take the email after it was checked.
+      if (isPgUniqueViolationOnColumn(err, 'email'))
+        throw new EmailAlreadyExistsException();
       throw err;
     }
   }

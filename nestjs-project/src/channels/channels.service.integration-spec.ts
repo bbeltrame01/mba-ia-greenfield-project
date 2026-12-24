@@ -1,4 +1,4 @@
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, type QueryRunner, Repository } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import {
@@ -41,6 +41,18 @@ describe('ChannelsService (integration)', () => {
         password: 'hashed',
       }),
     );
+  }
+
+  /** Commits as soon as another connection is waiting for this transaction. */
+  async function commitWhenBlocking(runner: QueryRunner): Promise<void> {
+    for (;;) {
+      const [{ waiting }] = await dataSource.query<{ waiting: number }[]>(
+        `SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`,
+      );
+      if (waiting > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await runner.commitTransaction();
   }
 
   describe('createChannel', () => {
@@ -87,6 +99,31 @@ describe('ChannelsService (integration)', () => {
 
       const channels = await channelRepository.find();
       expect(channels).toHaveLength(2);
+    });
+
+    it('resolves a nickname taken by a simultaneous registration', async () => {
+      const [first, second] = [await createUser(), await createUser()];
+      const rival = dataSource.createQueryRunner();
+      await rival.startTransaction();
+      try {
+        await rival.manager.insert(Channel, {
+          name: 'shared',
+          nickname: 'shared',
+          user_id: first.id,
+        });
+        // Does not see the uncommitted rival, so its insert waits for it.
+        const creation = channelsService.createChannel(
+          second.id,
+          'shared@example.com',
+        );
+        await Promise.all([
+          expect(creation).resolves.toMatchObject({ user_id: second.id }),
+          commitWhenBlocking(rival),
+        ]);
+      } finally {
+        if (rival.isTransactionActive) await rival.rollbackTransaction();
+        await rival.release();
+      }
     });
   });
 });

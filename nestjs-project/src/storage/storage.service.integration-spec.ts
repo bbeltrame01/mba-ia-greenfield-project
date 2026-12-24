@@ -90,6 +90,41 @@ describe('StorageService (integration)', () => {
     expect((await put(otherFile, LAST_PART)).status).toBe(403);
   });
 
+  it('should report an unreachable storage as a failure, never as a missing file', async () => {
+    const offlineModule = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, load: [storageConfig] }),
+        StorageModule,
+      ],
+    })
+      .overrideProvider(storageConfig.KEY)
+      .useValue({ ...storageConfig(), endpoint: 'http://127.0.0.1:1' })
+      .compile();
+    const offline = offlineModule.get(StorageService);
+
+    await expect(offline.getObjectSize(key)).rejects.toThrow();
+    await expect(offline.listParts(key, 'upload')).rejects.toThrow();
+    await expect(
+      offline.completeMultipartUpload(key, 'upload', []),
+    ).rejects.toThrow();
+    await offlineModule.close();
+  });
+
+  it('should keep the parts when the declared ones do not match', async () => {
+    const uploadId = await storage.createMultipartUpload(key, 'video/mp4');
+    await put(await signPart(uploadId, LAST_PART), LAST_PART);
+    const [part] = (await storage.listParts(key, uploadId))!;
+
+    await expect(
+      storage.completeMultipartUpload(key, uploadId, [
+        { ...part, etag: '"00000000000000000000000000000000"' },
+      ]),
+    ).rejects.toThrow();
+
+    await expect(storage.getObjectSize(key)).resolves.toBeNull();
+    await expect(storage.listParts(key, uploadId)).resolves.toHaveLength(1);
+  });
+
   describe('reading', () => {
     const content = Buffer.from('0123456789');
 

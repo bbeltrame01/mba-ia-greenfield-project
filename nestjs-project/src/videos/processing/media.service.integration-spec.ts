@@ -3,6 +3,9 @@ import type { AddressInfo } from 'node:net';
 import { Test } from '@nestjs/testing';
 import {
   createAudioOnlyMp4,
+  createFaststartMp4,
+  createFragmentedMp4,
+  createHevcMp4,
   createMatroskaH264,
   createMp4,
   createQuickTime,
@@ -13,6 +16,9 @@ import { InvalidMediaError, MediaToolError } from './media.errors';
 import { MediaService } from './media.service';
 
 const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
+
+/** Position of the first byte of media, right after the header. */
+const mediaStart = (file: Buffer): number => file.indexOf('mdat') + 4;
 
 /** Width and height in the SOF0 marker of a JPEG. */
 function jpegSize(image: Buffer): { width: number; height: number } {
@@ -28,6 +34,8 @@ describe('MediaService (integration)', () => {
   let server: Server;
   let baseUrl: string;
   let requests: string[];
+  /** Requests answered before storage starts to drop the connections. */
+  let answeredRequests: number;
   const files = new Map<string, Buffer>();
 
   beforeAll(async () => {
@@ -39,6 +47,10 @@ describe('MediaService (integration)', () => {
     // Plays the role of storage, with Range support.
     server = createServer((req, res) => {
       requests.push(req.url!);
+      if (requests.length > answeredRequests) {
+        req.socket.destroy();
+        return;
+      }
       const file = files.get(req.url!.split('?')[0]);
       if (!file) {
         res.writeHead(503).end();
@@ -69,6 +81,7 @@ describe('MediaService (integration)', () => {
 
   beforeEach(() => {
     requests = [];
+    answeredRequests = Infinity;
   });
 
   const serve = (name: string, content: Buffer): string => {
@@ -122,6 +135,59 @@ describe('MediaService (integration)', () => {
     const frame = await media.extractFrame(url, 1_000);
 
     expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
+  });
+
+  it.each([
+    [
+      'vertical.mp4',
+      () => createFaststartMp4(1, '1080x1920'),
+      { width: 1080, height: 1920, audio_codec: null },
+    ],
+    ['fragmented.mp4', createFragmentedMp4, { video_codec: 'h264' }],
+    ['hevc.mp4', createHevcMp4, { video_codec: 'hevc' }],
+  ])(
+    'should inspect %s and extract a thumbnail',
+    async (name, create, metadata) => {
+      const url = serve(name, create());
+
+      const info = await media.inspect(url, 'video/mp4');
+      const frame = await media.extractFrame(url, info.durationSeconds);
+
+      expect(info.metadata).toMatchObject(metadata);
+      expect(info.durationSeconds).toBeGreaterThan(0);
+      expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
+    },
+  );
+
+  it('should refuse a file with a valid header and unreadable media', async () => {
+    const file = createFaststartMp4();
+    const url = serve('zeroed.mp4', file.fill(0, mediaStart(file)));
+
+    const { durationSeconds } = await media.inspect(url, 'video/mp4');
+
+    await expect(media.extractFrame(url, durationSeconds)).rejects.toThrow(
+      InvalidMediaError,
+    );
+  });
+
+  it('should refuse as invalid a file cut right after its header', async () => {
+    const file = createFaststartMp4();
+    const url = serve('header.mp4', file.subarray(0, mediaStart(file)));
+
+    const { durationSeconds } = await media.inspect(url, 'video/mp4');
+
+    await expect(media.extractFrame(url, durationSeconds)).rejects.toThrow(
+      InvalidMediaError,
+    );
+  });
+
+  it('should report a temporary failure when storage drops the connection halfway', async () => {
+    // The header is at the end, so FFmpeg asks for the media in a new request.
+    const url = serve('dropped.mp4', createMp4());
+    answeredRequests = 1;
+
+    await expect(media.extractFrame(url, 2)).rejects.toThrow(MediaToolError);
+    expect(requests.length).toBeGreaterThan(1);
   });
 
   it.each([
