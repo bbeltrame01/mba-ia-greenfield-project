@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import {
+  createFaststartMp4,
   createLargeMp4,
   createMp4,
   createWebm,
@@ -178,6 +179,34 @@ describe('Video processing (e2e)', () => {
     await expect(queue.getJobCountByTypes('delayed', 'waiting')).resolves.toBe(
       0,
     );
+  }, 30_000);
+
+  it('should refuse a cut video without affecting the complete one sent with it', async () => {
+    const sign = jest.spyOn(
+      worker.get(StorageService, { strict: false }),
+      'signInternalReadUrl',
+    );
+    const file = createFaststartMp4(3);
+    const [cutId, completeId] = await Promise.all([
+      upload(file.subarray(0, file.length / 2)),
+      upload(file),
+    ]);
+
+    const [cut, complete] = await Promise.all(
+      [cutId, completeId].map(waitUntilProcessed),
+    );
+
+    expect(cut).toMatchObject({
+      status: 'error',
+      error_code: 'INVALID_FILE',
+      duration_seconds: null,
+      thumbnail_url: null,
+    });
+    expect(complete).toMatchObject({ status: 'ready', error_code: null });
+    expect(sign).toHaveBeenCalledTimes(2);
+    await http().get(`/videos/${cutId}`).expect(403);
+    await http().get(`/videos/${cutId}/stream`).expect(409);
+    await http().get(`/videos/${completeId}/stream`).expect(302);
   }, 30_000);
 
   it(

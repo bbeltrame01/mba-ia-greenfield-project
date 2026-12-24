@@ -38,6 +38,10 @@ export const createMp4 = (seconds = 2, size?: string): Buffer =>
     'aac',
   ]);
 
+/** For the less common ways of writing an MP4. */
+export const createMp4With = (outputArgs: string[]): Buffer =>
+  generate('mp4', [...picture(3), ...sound(3), ...H264, ...outputArgs]);
+
 /** Incompressible picture, to get a file larger than one upload part. */
 export const createLargeMp4 = (): Buffer =>
   generate('mp4', [
@@ -89,10 +93,10 @@ export const createFaststartMp4 = (
  */
 export const createFragmentedMp4 = (
   seconds = 2,
-  { indexed = false } = {},
+  { indexed = false, size }: { indexed?: boolean; size?: string } = {},
 ): Buffer =>
   generate('mp4', [
-    ...picture(seconds),
+    ...picture(seconds, size),
     ...H264,
     '-g',
     '10',

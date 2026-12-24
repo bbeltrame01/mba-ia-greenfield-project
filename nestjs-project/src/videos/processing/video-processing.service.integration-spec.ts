@@ -10,7 +10,11 @@ import { DatabaseModule } from '../../database/database.module';
 import { QueueModule } from '../../queue/queue.module';
 import { StorageService } from '../../storage/storage.service';
 import { cleanAllTables } from '../../test/create-test-data-source';
-import { createFaststartMp4, createMp4 } from '../../test/media-fixtures';
+import {
+  createFaststartMp4,
+  createMp4,
+  createMp4With,
+} from '../../test/media-fixtures';
 import { SILENT_LOGGER } from '../../test/silent-logger';
 import { resetTestBucket } from '../../test/storage';
 import { createChannel, createVideo } from '../../test/video-fixtures';
@@ -141,6 +145,17 @@ describe('VideoProcessingModule (integration)', () => {
       await expect(processing.process(id)).rejects.toThrow(InvalidMediaError);
 
       await expect(thumbnailSize(id)).resolves.toBeNull();
+    });
+
+    it('should refuse a stored video cut in the space between header and media', async () => {
+      const file = createMp4With(['-moov_size', '60000']);
+      const reserved = file.indexOf('free');
+      const { id } = await createStoredVideo(
+        VideoStatus.PROCESSING,
+        file.subarray(0, reserved + 100),
+      );
+
+      await expect(processing.process(id)).rejects.toThrow(InvalidMediaError);
     });
 
     it('should not revive a video that went to error during the processing', async () => {

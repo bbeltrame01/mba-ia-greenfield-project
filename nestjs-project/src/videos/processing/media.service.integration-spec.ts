@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Test } from '@nestjs/testing';
 import {
@@ -8,6 +8,7 @@ import {
   createHevcMp4,
   createMatroskaH264,
   createMp4,
+  createMp4With,
   createQuickTime,
   createSingleFrameMp4,
   createWebm,
@@ -19,6 +20,17 @@ const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 
 /** Position of the first byte of media, right after the header. */
 const mediaStart = (file: Buffer): number => file.indexOf('mdat') + 4;
+
+/** Position of the last fragment of a fragmented MP4. */
+const lastFragment = (file: Buffer): number => file.lastIndexOf('moof') - 4;
+
+/** Writes the duration of the track, which fragmented files usually omit. */
+function announceDuration(file: Buffer, seconds: number): Buffer {
+  const track = file.indexOf('mdhd') + 4;
+  const timescale = file.readUInt32BE(track + 12);
+  file.writeUInt32BE(timescale * seconds, track + 16);
+  return file;
+}
 
 /** Width and height in the SOF0 marker of a JPEG. */
 function jpegSize(image: Buffer): { width: number; height: number } {
@@ -36,6 +48,8 @@ describe('MediaService (integration)', () => {
   let requests: string[];
   /** Whether storage drops the connection of a request, counted from 1. */
   let isDropped: (request: number) => boolean;
+  /** Answer of storage to the size check, the only one with closed ranges. */
+  let answerSizeCheck: ((res: ServerResponse) => void) | null;
   const files = new Map<string, Buffer>();
 
   beforeAll(async () => {
@@ -65,6 +79,10 @@ describe('MediaService (integration)', () => {
         res.end(file);
         return;
       }
+      if (range[2] && answerSizeCheck) {
+        answerSizeCheck(res);
+        return;
+      }
       const start = Number(range[1]);
       const body = file.subarray(start, range[2] ? +range[2] + 1 : undefined);
       res.writeHead(206, {
@@ -84,6 +102,7 @@ describe('MediaService (integration)', () => {
   beforeEach(() => {
     requests = [];
     isDropped = () => false;
+    answerSizeCheck = null;
   });
 
   const serve = (name: string, content: Buffer): string => {
@@ -198,7 +217,7 @@ describe('MediaService (integration)', () => {
         'video/mp4',
         () => {
           const file = createFragmentedMp4(4, { indexed: true });
-          return file.subarray(0, file.lastIndexOf('moof') - 4);
+          return file.subarray(0, lastFragment(file));
         },
       ],
       ['WebM', 'video/webm', () => half(createWebm(4))],
@@ -235,6 +254,111 @@ describe('MediaService (integration)', () => {
     });
   });
 
+  it.each([
+    ['an edit list', ['-ss', '1.3', '-movflags', '+faststart']],
+    ['space reserved for the header', ['-moov_size', '60000']],
+    ['streaming hints', ['-movflags', '+faststart+rtphint']],
+    ['fragments and no closing index', ['-movflags', '+cmaf+skip_trailer']],
+  ])('should accept a complete MP4 with %s', async (_name, outputArgs) => {
+    const url = serve('complete.mp4', createMp4With(outputArgs));
+
+    const info = await media.inspect(url, 'video/mp4');
+    const frame = await media.extractFrame(url, info.durationSeconds);
+
+    expect(info.durationSeconds).toBeGreaterThan(1);
+    expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
+  });
+
+  it.each([
+    [
+      'refuses the signature',
+      (res: ServerResponse) => res.writeHead(403).end(),
+    ],
+    ['is unavailable', (res: ServerResponse) => res.writeHead(503).end()],
+    ['ignores the range', (res: ServerResponse) => res.writeHead(200).end('x')],
+    [
+      'stops in the middle of the answer',
+      (res: ServerResponse) => {
+        res.writeHead(206, {
+          'Content-Length': 16,
+          'Content-Range': 'bytes 0-15/16',
+        });
+        res.write('half', () => res.destroy());
+      },
+    ],
+  ])(
+    'should never blame the file when storage %s during the size check',
+    async (_name, answer) => {
+      const url = serve('blameless.mp4', createFaststartMp4());
+      answerSizeCheck = answer;
+
+      const failure = await media
+        .inspect(url, 'video/mp4')
+        .catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(MediaToolError);
+      expect((failure as Error).message).toMatch(/^Storage /);
+      expect((failure as Error).message).not.toContain('X-Amz-Signature');
+    },
+  );
+
+  describe('when a fragmented MP4 without index is cut', () => {
+    const SECONDS = 4;
+    const shownDuration = async (file: Buffer): Promise<number> => {
+      const url = serve('cut-fragments.mp4', file);
+      return (await media.inspect(url, 'video/mp4')).durationSeconds;
+    };
+
+    it('should show only what is left when whole fragments are missing', async () => {
+      const file = createFragmentedMp4(SECONDS);
+
+      const duration = await shownDuration(
+        file.subarray(0, lastFragment(file)),
+      );
+
+      expect(duration).toBeCloseTo(SECONDS - 1, 1);
+    });
+
+    it('should not show the original duration that the track announces', async () => {
+      const file = announceDuration(createFragmentedMp4(SECONDS), SECONDS);
+
+      const duration = await shownDuration(
+        file.subarray(0, lastFragment(file)),
+      );
+
+      expect(duration).toBeCloseTo(SECONDS - 1, 1);
+    });
+
+    it('should not count the last fragment when its media is missing', async () => {
+      const file = createFragmentedMp4(SECONDS);
+      const media = file.indexOf('mdat', lastFragment(file)) + 4;
+
+      const duration = await shownDuration(file.subarray(0, media));
+
+      expect(duration).toBeCloseTo(SECONDS - 1, 1);
+    });
+  });
+
+  it('should never shorten a complete fragmented MP4 because of one dropped connection', async () => {
+    const SECONDS = 8;
+    const file = createFragmentedMp4(SECONDS, { size: '1280x720' });
+    const url = serve('fragments.mp4', file);
+    await media.inspect(url, 'video/mp4');
+    const total = requests.length;
+    expect(total).toBeGreaterThan(SECONDS);
+
+    for (let dropped = 1; dropped <= total; dropped++) {
+      requests = [];
+      isDropped = (request) => request === dropped;
+      try {
+        const info = await media.inspect(url, 'video/mp4');
+        expect(info.durationSeconds).toBeCloseTo(SECONDS, 0);
+      } catch (err) {
+        expect(err).toBeInstanceOf(MediaToolError);
+      }
+    }
+  }, 30_000);
+
   it('should report a temporary failure when storage drops the connection halfway', async () => {
     // The header is at the end, so FFmpeg asks for the media in a new request.
     const url = serve('dropped.mp4', createMp4());
@@ -242,6 +366,15 @@ describe('MediaService (integration)', () => {
 
     await expect(media.extractFrame(url, 2)).rejects.toThrow(MediaToolError);
     expect(requests.length).toBeGreaterThan(1);
+  });
+
+  it('should extract the frame when storage comes back after a drop that looked like a broken file', async () => {
+    const url = serve('back.mp4', createMp4(20, '1280x720'));
+    isDropped = (request) => request > 1 && request <= 4;
+
+    const frame = await media.extractFrame(url, 20);
+
+    expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
   });
 
   describe('when storage drops the connection before the header is read', () => {

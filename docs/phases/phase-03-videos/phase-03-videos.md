@@ -199,6 +199,7 @@ Let the owner of a channel send videos of up to 10GB straight to object storage,
 - `src/videos/processing/media.service.ts` — `probe(url, contentType)` and `extractFrame(url, duration)`; demuxer and protocol allowlists, timeout, URL redaction
 - `src/videos/processing/probe-parser.util.ts` — pure parsing and validation of the ffprobe output
 - `src/videos/processing/container-size.util.ts` — compares the size that the header announces with the size of the file, since FFmpeg accepts a file whose end is missing
+- `src/videos/processing/mp4-fragments.util.ts` — duration of a fragmented MP4, from the headers of its complete fragments. A packet scan by ffprobe can lose fragments without an error when a connection drops
 
 **Tests:**
 
@@ -206,6 +207,7 @@ Let the owner of a channel send videos of up to 10GB straight to object storage,
 |------|-------|----------|
 | `src/videos/processing/probe-parser.util.spec.ts` | Unit | Container, codec and stream rules |
 | `src/videos/processing/container-size.util.spec.ts` | Unit | Complete and cut MP4 (plain and with an index of fragments) and WebM |
+| `src/videos/processing/mp4-fragments.util.spec.ts` | Unit | Duration of the fragments, optional fields, damaged headers |
 | `src/videos/processing/media.service.integration-spec.ts` | Integration | Real FFmpeg on MP4, WebM without duration, very short video, text, truncated file, HLS playlist, unreachable host |
 
 **Dependencies:** SI-03.4
@@ -213,7 +215,8 @@ Let the owner of a channel send videos of up to 10GB straight to object storage,
 **Acceptance criteria:**
 
 - An invalid file and an unreachable storage raise different errors
-- A file that ends before the media its header announces is invalid. A cut live recording, whose header announces no total, is accepted with the duration it really has
+- A file that ends before the media its header announces is invalid. A cut live recording (WebM without a total, fragmented MP4 without an index) is accepted with the duration it really has
+- One dropped connection never shortens the duration of a complete video
 - The frame exists for a video of any duration
 
 ---
