@@ -6,6 +6,8 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  S3_ACCESS_KEY: 'access-key',
+  S3_SECRET_KEY: 'secret-key',
 };
 
 const validate = (env: Record<string, string>) =>
@@ -35,5 +37,35 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
     const { value, error } = validate({});
     expect(error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
+  });
+});
+
+describe('envValidationSchema — storage, queue and metrics', () => {
+  it.each(['S3_ACCESS_KEY', 'S3_SECRET_KEY'])(
+    'should reject the environment without %s',
+    (name) => {
+      const env: Record<string, string> = { ...requiredEnv };
+      delete env[name];
+
+      const { error } = envValidationSchema.validate(env, {
+        allowUnknown: true,
+        abortEarly: false,
+      });
+
+      expect(error?.message).toContain(name);
+    },
+  );
+
+  it('should default to the Compose service names', () => {
+    const { value, error } = validate({});
+
+    expect(error).toBeUndefined();
+    expect(value).toMatchObject({
+      S3_ENDPOINT: 'http://minio:9000',
+      S3_BUCKET: 'streamtube-media',
+      REDIS_HOST: 'redis',
+      REDIS_PORT: 6379,
+      METRICS_PORT: 9464,
+    });
   });
 });

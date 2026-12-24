@@ -12,6 +12,45 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  # Same image and code as the API, started from src/worker.ts.
+  # It waits for `npm install`, which runs in the nestjs-api container.
+  video-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    init: true
+    command:
+      - sh
+      - -c
+      - |
+        until grep -qs '"node_modules/bullmq"' node_modules/.package-lock.json; do
+          echo 'Waiting for npm install to finish in nestjs-api...'
+          sleep 5
+        done
+        exec node -r ts-node/register/transpile-only src/worker.ts
+    volumes:
+      - .:/home/node/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9464/metrics"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    # Time for the job in progress to finish; past it, BullMQ hands the job over again.
+    stop_grace_period: 30s
+    restart: unless-stopped
 
   db:
     image: postgres:17
@@ -33,4 +72,52 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # AOF and noeviction keep the jobs across restarts and memory pressure.
+  redis:
+    image: redis:8.12
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
+  # MinIO RELEASE.2026-12-21, Chainguard build: the official image left the public registries.
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=${S3_ACCESS_KEY:-streamtube}
+      - MINIO_ROOT_PASSWORD=${S3_SECRET_KEY:-streamtube-storage}
+      # How long an interrupted upload can be resumed (MinIO default: 24h).
+      - MINIO_API_STALE_UPLOADS_EXPIRY=168h
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /minio/health/ready HTTP/1.1\\r\\nHost: minio\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *200* ]]"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: creates the private bucket and exits.
+  minio-init:
+    image: cgr.dev/chainguard/minio-client@sha256:6bca8665beeac562caf45207060372e49e24b60a94eded2107d78a10345852c3
+    command: ["mb", "--ignore-existing", "storage/${S3_BUCKET:-streamtube-media}"]
+    environment:
+      - MC_HOST_storage=http://${S3_ACCESS_KEY:-streamtube}:${S3_SECRET_KEY:-streamtube-storage}@minio:9000
+    depends_on:
+      minio:
+        condition: service_healthy
+
+volumes:
+  minio-data:
+  redis-data:

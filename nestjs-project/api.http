@@ -118,3 +118,49 @@ Content-Type: {{contentType}}
   "token": "{{resetToken}}",
   "new_password": "new-password123"
 }
+
+
+###
+# ─────────────────────────────────────────────
+# VÍDEOS
+# ─────────────────────────────────────────────
+
+### 10. Iniciar upload — devolve uma URL temporária por parte do arquivo
+# Use o tamanho exato do arquivo e envie cada parte direto ao storage:
+#   curl -T video.mp4 "<url da parte>"      (arquivo de até 64 MiB = parte única)
+# Copie video.public_id para @videoId
+POST {{baseUrl}}/videos
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "title": "Meu primeiro vídeo",
+  "file_name": "video.mp4",
+  "content_type": "video/mp4",
+  "size_bytes": 1048576
+}
+
+
+### 11. Retomar upload — partes recebidas e novas URLs para as que faltam
+@videoId = cole-o-public-id-aqui
+GET {{baseUrl}}/videos/{{videoId}}/upload
+Authorization: Bearer {{accessToken}}
+
+
+### 12. Concluir upload — envia o vídeo para processamento
+POST {{baseUrl}}/videos/{{videoId}}/upload/completion
+Authorization: Bearer {{accessToken}}
+
+
+### 13. Consultar vídeo (o token só é necessário enquanto não está pronto)
+GET {{baseUrl}}/videos/{{videoId}}
+Authorization: Bearer {{accessToken}}
+
+
+### 14. Assistir (redireciona para o storage)
+GET {{baseUrl}}/videos/{{videoId}}/stream
+Range: bytes=0-1023
+
+
+### 15. Baixar (redireciona para o storage)
+GET {{baseUrl}}/videos/{{videoId}}/download
