@@ -10,6 +10,11 @@ import { BEARER_PREFIX } from '../auth.constants';
 import { JwtPayload } from '../auth.types';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
+export interface AuthenticableRequest {
+  headers: Record<string, string>;
+  user: unknown;
+}
+
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
@@ -24,9 +29,12 @@ export class JwtAuthGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    const request = context
-      .switchToHttp()
-      .getRequest<{ headers: Record<string, string>; user: unknown }>();
+    return this.authenticate(
+      context.switchToHttp().getRequest<AuthenticableRequest>(),
+    );
+  }
+
+  protected async authenticate(request: AuthenticableRequest): Promise<true> {
     const authHeader = request.headers?.authorization;
 
     if (!authHeader || !authHeader.startsWith(BEARER_PREFIX)) {

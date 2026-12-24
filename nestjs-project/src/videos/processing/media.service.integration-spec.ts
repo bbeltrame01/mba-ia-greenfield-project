@@ -1,0 +1,178 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Test } from '@nestjs/testing';
+import {
+  createAudioOnlyMp4,
+  createMatroskaH264,
+  createMp4,
+  createQuickTime,
+  createSingleFrameMp4,
+  createWebm,
+} from '../../test/media-fixtures';
+import { InvalidMediaError, MediaToolError } from './media.errors';
+import { MediaService } from './media.service';
+
+const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
+
+/** Width and height in the SOF0 marker of a JPEG. */
+function jpegSize(image: Buffer): { width: number; height: number } {
+  const marker = image.indexOf(Buffer.from([0xff, 0xc0]));
+  return {
+    height: image.readUInt16BE(marker + 5),
+    width: image.readUInt16BE(marker + 7),
+  };
+}
+
+describe('MediaService (integration)', () => {
+  let media: MediaService;
+  let server: Server;
+  let baseUrl: string;
+  let requests: string[];
+  const files = new Map<string, Buffer>();
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      providers: [MediaService],
+    }).compile();
+    media = module.get(MediaService);
+
+    // Plays the role of storage, with Range support.
+    server = createServer((req, res) => {
+      requests.push(req.url!);
+      const file = files.get(req.url!.split('?')[0]);
+      if (!file) {
+        res.writeHead(503).end();
+        return;
+      }
+      const start = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1]);
+      if (!start) {
+        res.writeHead(200, {
+          'Content-Length': file.length,
+          'Accept-Ranges': 'bytes',
+        });
+        res.end(file);
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Length': file.length - start,
+        'Content-Range': `bytes ${start}-${file.length - 1}/${file.length}`,
+      });
+      res.end(file.subarray(start));
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    requests = [];
+  });
+
+  const serve = (name: string, content: Buffer): string => {
+    files.set(`/${name}`, content);
+    return `${baseUrl}/${name}?X-Amz-Signature=secret`;
+  };
+
+  it('should inspect an MP4 and extract a thumbnail', async () => {
+    const url = serve('video.mp4', createMp4(3));
+
+    const info = await media.inspect(url, 'video/mp4');
+    const frame = await media.extractFrame(url, info.durationSeconds);
+
+    expect(info.durationSeconds).toBeCloseTo(3, 0);
+    expect(info.metadata).toMatchObject({
+      container: 'mp4',
+      video_codec: 'h264',
+      audio_codec: 'aac',
+      width: 320,
+      height: 240,
+      frame_rate: 10,
+    });
+    expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
+    expect(jpegSize(frame)).toEqual({ width: 320, height: 240 });
+  });
+
+  it('should limit the thumbnail to 1280 pixels wide', async () => {
+    const url = serve('large.mp4', createMp4(1, '1920x1080'));
+
+    const frame = await media.extractFrame(url, 1);
+
+    expect(jpegSize(frame)).toEqual({ width: 1280, height: 720 });
+  });
+
+  it('should measure a WebM whose header has no duration', async () => {
+    const url = serve('live.webm', createWebm(2, { live: true }));
+
+    const info = await media.inspect(url, 'video/webm');
+
+    expect(info.durationSeconds).toBeCloseTo(2, 0);
+    expect(info.metadata).toMatchObject({
+      container: 'webm',
+      video_codec: 'vp8',
+      audio_codec: 'opus',
+    });
+  });
+
+  it('should use the first frame when the position is past the end', async () => {
+    const url = serve('frame.mp4', createSingleFrameMp4());
+
+    const frame = await media.extractFrame(url, 1_000);
+
+    expect(frame.subarray(0, 3)).toEqual(JPEG_SIGNATURE);
+  });
+
+  it.each([
+    ['text', () => Buffer.from('this is not a video'), 'video/mp4'],
+    ['empty.mp4', () => Buffer.alloc(0), 'video/mp4'],
+    [
+      'truncated.mp4',
+      () => {
+        const file = createMp4();
+        return file.subarray(0, file.length / 2);
+      },
+      'video/mp4',
+    ],
+    ['audio.mp4', createAudioOnlyMp4, 'video/mp4'],
+    ['quicktime.mp4', createQuickTime, 'video/mp4'],
+    ['matroska.webm', createMatroskaH264, 'video/webm'],
+  ])('should refuse %s as invalid', async (name, create, contentType) => {
+    const url = serve(name, create());
+
+    await expect(media.inspect(url, contentType)).rejects.toThrow(
+      InvalidMediaError,
+    );
+  });
+
+  it('should never open the addresses of a playlist disguised as a video', async () => {
+    const target = serve('internal', Buffer.from('private'));
+    const url = serve(
+      'playlist.mp4',
+      Buffer.from(
+        `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${target}\n#EXT-X-ENDLIST\n`,
+      ),
+    );
+
+    await expect(media.inspect(url, 'video/mp4')).rejects.toThrow(
+      InvalidMediaError,
+    );
+    expect(requests.filter((path) => path.startsWith('/internal'))).toEqual([]);
+  });
+
+  it.each([
+    ['answers with an error', () => `${baseUrl}/missing.mp4?X-Amz-Signature=s`],
+    ['is unreachable', () => 'http://127.0.0.1:1/a.mp4?X-Amz-Signature=s'],
+  ])(
+    'should report a temporary failure when storage %s, without leaking the URL',
+    async (_name, url) => {
+      const failure = await media
+        .inspect(url(), 'video/mp4')
+        .catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(MediaToolError);
+      expect((failure as Error).message).not.toContain('X-Amz-Signature');
+    },
+  );
+});

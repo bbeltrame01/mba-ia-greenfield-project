@@ -1,0 +1,561 @@
+{
+  "meta": {
+    "product": "StreamTube",
+    "feature": "Fase 03: Upload e Processamento de Vídeos",
+    "prd_owner": "Bruno Beltrame",
+    "version": "1.0",
+    "date": "2026-12-24"
+  },
+  "context": {
+    "summary": "O StreamTube é uma plataforma de compartilhamento de vídeos cujas Fases 01 (configuração base) e 02 (autenticação, usuários e canais) já estão entregues. A Fase 03 acrescenta ao backend o upload de vídeos de até 10GB sem travar a API, o processamento automático em segundo plano (duração, metadados e thumbnail), uma URL única por vídeo, a reprodução via streaming e o download. É uma entrega de backend: API, worker, infraestrutura em Docker e artefatos do processo de desenvolvimento orientado por IA.",
+    "target_audience": [
+      "Usuários autenticados, donos de um canal, que enviam vídeos",
+      "Espectadores que assistem e baixam vídeos",
+      "Equipe de desenvolvimento, que dá continuidade às próximas fases do projeto"
+    ],
+    "key_use_cases": [
+      "O dono de um canal inicia o envio de um vídeo de até 10GB e o vídeo passa a existir como rascunho",
+      "O sistema processa o vídeo enviado em segundo plano, extraindo duração e metadados e gerando o thumbnail",
+      "O dono do canal consulta o vídeo e sabe se ele está em rascunho, processando, pronto ou com erro",
+      "O espectador reproduz o vídeo pela URL única, sem baixar o arquivo completo",
+      "O usuário baixa o arquivo do vídeo"
+    ],
+    "deployment_context": {
+      "type": "existing_system",
+      "description": "Backend existente em nestjs-project/ (NestJS 11, TypeORM e PostgreSQL 17), executado em Docker Compose. A fase acrescenta o módulo de vídeos à API e três componentes novos à stack: object storage compatível com S3 (MinIO no ambiente local), fila de processamento e worker de vídeo com FFmpeg."
+    },
+    "problems": [
+      {
+        "description": "A plataforma ainda não permite enviar, armazenar nem assistir vídeos: não existem módulo de vídeo, tabela de vídeos, object storage, fila nem worker",
+        "impact": "A função central do produto não existe e as Fases 04 (gerenciamento) e 05 (página de visualização) ficam bloqueadas",
+        "priority": "high"
+      },
+      {
+        "description": "Passar arquivos de até 10GB pela API prenderia seus recursos durante todo o envio",
+        "impact": "Um único upload grande poderia degradar ou travar o sistema para os demais usuários",
+        "priority": "high"
+      },
+      {
+        "description": "Extrair informações de vídeo é uma operação pesada para ser feita durante a requisição",
+        "impact": "O usuário ficaria bloqueado aguardando o processamento",
+        "priority": "high"
+      }
+    ]
+  },
+  "goals": [
+    {
+      "goal": "Permitir o upload de arquivos grandes sem travar o sistema",
+      "metric": "Tamanho máximo de arquivo aceito",
+      "target": "10GB por vídeo"
+    },
+    {
+      "goal": "Manter a API livre durante o envio",
+      "metric": "Bytes do arquivo de vídeo que trafegam pela API no upload",
+      "target": "0"
+    },
+    {
+      "goal": "Processar automaticamente os vídeos enviados",
+      "metric": "Vídeos válidos com upload concluído que chegam a pronto com duração, metadados e thumbnail, sem ação manual",
+      "target": "100% nos testes automatizados"
+    },
+    {
+      "goal": "Garantir identificação única por vídeo",
+      "metric": "Conflitos de URL entre vídeos",
+      "target": "0"
+    },
+    {
+      "goal": "Reproduzir sem exigir o download completo",
+      "metric": "Requisições de trecho do vídeo atendidas apenas com o trecho pedido",
+      "target": "100% nos testes automatizados"
+    }
+  ],
+  "scope": {
+    "in_scope": [
+      "Object storage para arquivos de vídeo e thumbnails",
+      "Fila de processamento em segundo plano e worker que a consome",
+      "Upload de vídeos de até 10GB sem segurar a API durante o envio",
+      "Retomada de upload interrompido por falha de conexão",
+      "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload",
+      "Processamento automático após o upload, com extração de duração e metadados",
+      "Até 3 tentativas automáticas de processamento em caso de falha temporária",
+      "Geração automática de thumbnail a partir de um frame do vídeo",
+      "URL única por vídeo, sem conflito com outros",
+      "Reprodução via streaming",
+      "Download do vídeo pelo usuário",
+      "Tabela de vídeos ligada ao canal, criada por migration versionada",
+      "Serviços de object storage, fila e worker no compose.yaml do backend",
+      "Artefatos do workflow: decisões técnicas, contexto, validação, referências de bibliotecas, plano e progresso da fase",
+      "Atualização do CLAUDE.md com a seção de vídeos"
+    ],
+    "out_of_scope": [
+      "Interface de vídeo no next-frontend/",
+      "Transcodificação ou conversão de formato dos vídeos",
+      "Reprocessamento manual de vídeos com erro",
+      "Limpeza automática de uploads abandonados",
+      "Edição de título, descrição e categoria e thumbnail customizada (Fase 04)",
+      "Visibilidade pública ou unlisted e fluxo de publicação (Fase 04)",
+      "Painel de gerenciamento e página pública do canal (Fase 04)",
+      "Player, contagem de visualizações e sugestões de vídeos (Fase 05)",
+      "Likes, comentários e inscrições (Fase 06)",
+      "Página inicial, busca e ambiente de produção (Fase 07)",
+      "Reescrita dos módulos entregues nas Fases 01 e 02"
+    ]
+  },
+  "functional_requirements": [
+    {
+      "id": "FR-001",
+      "name": "Iniciar upload com pré-cadastro como rascunho",
+      "description": "Ao iniciar o upload, o sistema deve criar automaticamente o registro do vídeo com status rascunho, ligado ao canal do usuário autenticado. São aceitos arquivos MP4 e WebM de até 10GB.",
+      "main_flow": [
+        "O usuário autenticado solicita o início do upload, informando o título do vídeo e os dados do arquivo",
+        "O sistema valida os dados e identifica o canal do usuário",
+        "O sistema cria o vídeo como rascunho, com sua URL única",
+        "O sistema devolve a identificação do vídeo e as instruções para o envio do arquivo"
+      ],
+      "alternative_flows": [
+        "Upload iniciado e não concluído: o vídeo permanece como rascunho e pode ser retomado"
+      ],
+      "known_errors": [
+        "Usuário não autenticado",
+        "Título não informado",
+        "Tamanho informado acima de 10GB",
+        "Formato diferente de MP4 ou WebM",
+        "Dados do arquivo ausentes ou inválidos"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-002",
+      "name": "Enviar arquivo de até 10GB sem passar pela API",
+      "description": "O sistema deve receber arquivos de até 10GB diretamente no object storage, sem que o conteúdo trafegue pela API.",
+      "main_flow": [
+        "O cliente recebe da API a autorização temporária de envio",
+        "O cliente envia o arquivo diretamente ao object storage",
+        "A API continua atendendo outras requisições durante o envio"
+      ],
+      "alternative_flows": [],
+      "known_errors": [
+        "Autorização de envio expirada",
+        "Arquivo recebido acima de 10GB"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-003",
+      "name": "Retomar upload interrompido",
+      "description": "Após uma falha de conexão, o sistema deve permitir que o dono retome o envio do ponto em que parou, reenviando apenas as partes que faltam.",
+      "main_flow": [
+        "O envio é interrompido e o vídeo permanece como rascunho",
+        "O dono do vídeo solicita a retomada",
+        "O sistema informa quais partes já foram recebidas e autoriza o envio das que faltam",
+        "O cliente envia as partes restantes diretamente ao object storage",
+        "O upload segue para a conclusão normal"
+      ],
+      "alternative_flows": [
+        "Autorização de envio expirada durante a interrupção: o sistema emite nova autorização para as partes que faltam"
+      ],
+      "known_errors": [
+        "Vídeo inexistente",
+        "Vídeo pertence a outro canal",
+        "Upload já concluído ou não mais disponível para retomada"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-004",
+      "name": "Concluir upload e disparar o processamento",
+      "description": "Ao fim do envio, o sistema deve confirmar que o arquivo está no storage, mudar o vídeo para processando e publicar o trabalho na fila.",
+      "main_flow": [
+        "O cliente informa a conclusão do envio",
+        "O sistema confirma a presença do arquivo no object storage",
+        "O sistema muda o status para processando e publica o trabalho na fila",
+        "O sistema responde sem esperar o processamento"
+      ],
+      "alternative_flows": [
+        "Conclusão repetida para o mesmo vídeo: o processamento não é duplicado"
+      ],
+      "known_errors": [
+        "Vídeo inexistente",
+        "Vídeo pertence a outro canal",
+        "Arquivo ausente ou incompleto no storage",
+        "Status atual do vídeo não permite a conclusão"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-005",
+      "name": "Extrair duração e metadados",
+      "description": "O worker deve consumir o trabalho da fila e extrair automaticamente a duração e os metadados do vídeo.",
+      "main_flow": [
+        "O worker recebe o trabalho da fila",
+        "O worker lê o vídeo no object storage",
+        "O worker extrai duração e metadados",
+        "O worker grava as informações no registro do vídeo"
+      ],
+      "alternative_flows": [
+        "Falha temporária: o trabalho é repetido automaticamente, até o limite de 3 tentativas",
+        "Arquivo inválido: o vídeo vai direto para erro, sem novas tentativas"
+      ],
+      "known_errors": [
+        "Arquivo corrompido ou que não é um vídeo válido",
+        "Object storage ou banco indisponível durante o processamento"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-006",
+      "name": "Gerar thumbnail automaticamente",
+      "description": "O worker deve gerar o thumbnail a partir de um frame do vídeo e guardá-lo no object storage.",
+      "main_flow": [
+        "O worker extrai um frame do vídeo",
+        "O worker salva a imagem no object storage",
+        "O worker grava a chave do thumbnail no registro do vídeo"
+      ],
+      "alternative_flows": [
+        "Vídeo muito curto: o frame escolhido precisa existir dentro da duração do vídeo"
+      ],
+      "known_errors": [
+        "Falha ao extrair o frame",
+        "Falha ao salvar a imagem no storage"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-007",
+      "name": "Controlar o ciclo de status do vídeo",
+      "description": "O sistema deve refletir no banco o ciclo rascunho, processando e pronto ou erro, e permitir que o dono consulte a situação do vídeo.",
+      "main_flow": [
+        "O vídeo nasce como rascunho",
+        "Passa a processando quando o upload é concluído",
+        "Passa a pronto quando duração, metadados e thumbnail estão gravados"
+      ],
+      "alternative_flows": [
+        "Falha temporária no processamento: até 3 tentativas automáticas, com espera crescente, mantendo o status processando",
+        "Esgotadas as 3 tentativas: o vídeo passa a erro",
+        "Arquivo inválido: o vídeo passa a erro imediatamente"
+      ],
+      "known_errors": [
+        "Transição de status inválida",
+        "Consulta a vídeo inexistente",
+        "Consulta a vídeo não pronto por quem não é o dono"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-008",
+      "name": "Gerar URL única por vídeo",
+      "description": "O sistema deve atribuir a cada vídeo um identificador público curto e único, usado na sua URL.",
+      "main_flow": [
+        "O sistema gera o identificador ao criar o vídeo",
+        "O banco garante a unicidade do identificador",
+        "O vídeo passa a ser localizado por esse identificador"
+      ],
+      "alternative_flows": [
+        "Colisão na geração: o sistema gera outro identificador antes de salvar"
+      ],
+      "known_errors": [
+        "Identificador inexistente"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-009",
+      "name": "Reproduzir vídeo via streaming",
+      "description": "O sistema deve permitir a reprodução do vídeo por trechos, sem exigir o download completo do arquivo. A reprodução de vídeos prontos é aberta a qualquer pessoa que tenha a URL, sem login.",
+      "main_flow": [
+        "O espectador acessa um vídeo pronto pela sua URL única",
+        "O cliente pede um trecho do vídeo",
+        "O sistema entrega apenas o trecho pedido",
+        "O cliente pede novos trechos conforme a reprodução avança ou a posição muda"
+      ],
+      "alternative_flows": [],
+      "known_errors": [
+        "Vídeo inexistente",
+        "Vídeo ainda não está pronto",
+        "Trecho pedido fora do tamanho do arquivo"
+      ],
+      "priority": "high"
+    },
+    {
+      "id": "FR-010",
+      "name": "Baixar vídeo",
+      "description": "O sistema deve permitir que qualquer pessoa com a URL baixe o arquivo de um vídeo pronto, sem login.",
+      "main_flow": [
+        "O usuário solicita o download de um vídeo pronto",
+        "O sistema disponibiliza o arquivo como download"
+      ],
+      "alternative_flows": [],
+      "known_errors": [
+        "Vídeo inexistente",
+        "Vídeo ainda não está pronto"
+      ],
+      "priority": "high"
+    }
+  ],
+  "non_functional_requirements": [
+    {
+      "category": "performance",
+      "specifications": [
+        "Upload de até 10GB por arquivo sem segurar a API durante o envio",
+        "Processamento de vídeo sempre em segundo plano, fora do ciclo da requisição",
+        "Início da reprodução sem download completo do arquivo",
+        "p95 menor que 150 ms nas rotas de controle da API (início, retomada, conclusão e consulta), sem contar a transferência dos bytes do vídeo, inclusive durante um upload de 10GB"
+      ]
+    },
+    {
+      "category": "availability",
+      "specifications": [
+        "99,9% em ambiente de produção, que será configurado na Fase 07"
+      ]
+    },
+    {
+      "category": "security",
+      "specifications": [
+        "Início, retomada e conclusão de upload exigem autenticação pelo guard JWT global já existente",
+        "Somente o dono do canal pode retomar e concluir o upload dos seus vídeos",
+        "Validação de entrada pelo ValidationPipe global já existente",
+        "Reprodução e download de vídeos prontos são anônimos; vídeos em rascunho, processando ou com erro são visíveis apenas ao dono",
+        "Autorizações de envio ao object storage são temporárias e restritas ao arquivo do próprio vídeo",
+        "Rate limiting com limites adequados às rotas de vídeo: o limite global atual, de 10 requisições por minuto, não pode impedir a reprodução, a retomada nem a consulta de status"
+      ]
+    },
+    {
+      "category": "observability",
+      "specifications": [
+        "Logs estruturados na API e no worker, com o identificador do vídeo",
+        "Métricas de erro por endpoint na API e por trabalho processado no worker"
+      ]
+    },
+    {
+      "category": "reliability",
+      "specifications": [
+        "Status do vídeo persistido no banco e coerente com o processamento",
+        "Unicidade da URL garantida pelo banco de dados",
+        "Falha no processamento deixa o vídeo com status erro, nunca preso em processando",
+        "Até 3 tentativas automáticas em falhas temporárias, com processamento seguro para repetição",
+        "Prazo e mecanismo para detectar vídeos parados em processando definidos na etapa de research"
+      ]
+    },
+    {
+      "category": "compatibility",
+      "specifications": [
+        "Uso da API do S3, com MinIO no ambiente local e possibilidade de troca por S3 em produção",
+        "Todos os serviços executam em containers e se comunicam pelo nome do serviço do Docker Compose, nunca por localhost",
+        "Upload de arquivos MP4 e WebM"
+      ]
+    }
+  ],
+  "architecture": {
+    "approach": "Extensão do backend NestJS existente com um módulo de vídeos e processamento assíncrono. A API trata regras de negócio, autorização e publicação de trabalhos; o arquivo vai direto do cliente ao object storage; a fila desacopla a API do worker, que roda em container separado. A comunicação é síncrona (REST) entre cliente e API e assíncrona (fila) entre API e worker.",
+    "components": [
+      "API NestJS: novo módulo de vídeos, seguindo as convenções do projeto e o módulo auth/ como referência de forma",
+      "Worker de vídeo: processo em container separado, com FFmpeg e ffprobe",
+      "Fila de mensagens: tecnologia a definir na etapa de research. Precisa oferecer entrega persistente, até 3 tentativas com espera crescente e execução em container ou serviço do Compose",
+      "Object storage: MinIO no ambiente local, compatível com S3",
+      "PostgreSQL 17: nova tabela de vídeos com canal, título, status, chaves de storage do arquivo e do thumbnail, duração, metadados e identificador da URL única"
+    ],
+    "integrations": [
+      "Módulo auth/ e guard JWT global, para identificar o usuário",
+      "Módulo channels/, para ligar o vídeo ao canal do usuário (relação 1:1 entre usuário e canal)",
+      "Filtro de exceções de domínio e documentação OpenAPI já existentes",
+      "API do S3, para armazenamento de vídeos e thumbnails"
+    ]
+  },
+  "decisions_tradeoffs": [
+    {
+      "decision": "Usar object storage compatível com S3, com MinIO no ambiente local",
+      "justification": "É a definição da arquitetura do projeto e permite trocar por S3 em produção mantendo a mesma API",
+      "trade_off": "Acrescenta um serviço à infraestrutura e exige definir a organização de buckets e chaves"
+    },
+    {
+      "decision": "Não trafegar o arquivo de vídeo pela API no upload",
+      "justification": "Segurar até 10GB na API travaria o sistema",
+      "trade_off": "O fluxo passa a ter mais etapas, com início, envio direto ao storage e confirmação de conclusão"
+    },
+    {
+      "decision": "Processar vídeos em worker separado, alimentado por fila",
+      "justification": "O processamento é pesado e não pode bloquear o usuário nem a API",
+      "trade_off": "O vídeo não fica pronto imediatamente após o envio, e a operação passa a ter mais componentes para monitorar"
+    },
+    {
+      "decision": "Limitar o upload a MP4 e WebM, sem transcodificação",
+      "justification": "São formatos que os navegadores costumam reproduzir sem conversão",
+      "trade_off": "Usuários com arquivos em outros formatos precisam converter antes de enviar"
+    },
+    {
+      "decision": "Liberar reprodução e download anônimos de vídeos prontos",
+      "justification": "A visão do produto prevê acesso anônimo, e a visibilidade só é definida na Fase 04",
+      "trade_off": "Até a Fase 04, quem tiver a URL acessa o vídeo sem que o dono possa restringir"
+    },
+    {
+      "decision": "Repetir o processamento até 3 vezes antes de marcar erro",
+      "justification": "Falhas temporárias de storage, banco ou worker não devem exigir novo upload",
+      "trade_off": "O status erro demora mais a aparecer, e o processamento precisa ser seguro para repetição"
+    },
+    {
+      "decision": "Suportar retomada de upload",
+      "justification": "O plano do projeto pede retomada em falha de conexão, e reenviar até 10GB do zero é custoso",
+      "trade_off": "Exige controlar as partes já enviadas e lidar com uploads abandonados no storage"
+    }
+  ],
+  "dependencies": [
+    {
+      "type": "technical",
+      "title": "Fases 01 e 02 do backend",
+      "description": "O backend existente precisa estar de pé, com a suíte de testes verde, fornecendo autenticação, usuários e o canal criado no cadastro."
+    },
+    {
+      "type": "technical",
+      "title": "Decisões técnicas da fase",
+      "description": "O documento docs/decisions/technical-decisions-phase-03-videos.md precisa fechar fila, estratégia de upload, streaming, processamento, URL única e ciclo de status antes do planejamento."
+    },
+    {
+      "type": "technical",
+      "title": "Plano da fase validado",
+      "description": "O validation.md em docs/phases/phase-03-videos/ precisa terminar com status clean, e o plano phase-03-videos.md precisa estar completo, antes da implementação."
+    },
+    {
+      "type": "external",
+      "title": "Imagens Docker e bibliotecas",
+      "description": "MinIO, a tecnologia de fila escolhida, FFmpeg e as bibliotecas cliente precisam estar disponíveis, com documentação oficial consultada via context7 na versão instalada."
+    }
+  ],
+  "risks": [
+    {
+      "risk": "Falha de conexão durante um upload de até 10GB",
+      "probability": "high",
+      "impact": "O envio é interrompido e, sem retomada, o usuário teria de reenviar o arquivo inteiro",
+      "mitigation": [
+        "Permitir a retomada do upload, enviando apenas as partes que faltam"
+      ],
+      "contingency_plan": "Manter o vídeo como rascunho e permitir novo envio"
+    },
+    {
+      "risk": "Falha ou interrupção do worker durante o processamento",
+      "probability": "medium",
+      "impact": "Vídeo sem duração, metadados ou thumbnail, ou preso em processando",
+      "mitigation": [
+        "Repetir automaticamente até 3 vezes, com espera crescente",
+        "Tornar o processamento seguro para repetição"
+      ],
+      "contingency_plan": "Marcar o vídeo com erro e registrar a causa nos logs para diagnóstico"
+    },
+    {
+      "risk": "Consumo elevado de armazenamento por vídeos grandes",
+      "probability": "medium",
+      "impact": "Aumento de custo e esgotamento de espaço em disco",
+      "mitigation": [
+        "Limitar cada arquivo a 10GB",
+        "Organizar as chaves de storage por vídeo, para localizar e remover arquivos"
+      ],
+      "contingency_plan": "Remover manualmente arquivos de uploads abandonados ou de vídeos com erro"
+    },
+    {
+      "risk": "Plano insuficiente antes da implementação",
+      "probability": "medium",
+      "impact": "Retrabalho e reprovação nos critérios de aceite",
+      "mitigation": [
+        "Iterar validação e resolução até o validation.md ficar clean",
+        "Revisar criticamente cada artefato gerado por IA"
+      ],
+      "contingency_plan": "Interromper a implementação, voltar ao plan-resolve e regenerar o plano"
+    }
+  ],
+  "acceptance_criteria": [
+    "Ao iniciar um upload com título, existe no banco um vídeo com status rascunho ligado ao canal do usuário autenticado; sem título, o início é recusado",
+    "Início, retomada e conclusão são recusados sem autenticação, e retomada e conclusão são recusadas para quem não é o dono do vídeo",
+    "Um arquivo de até 10GB é enviado ao object storage sem que seu conteúdo passe pela API, que continua respondendo a outras requisições durante o envio",
+    "Um upload acima de 10GB ou em formato diferente de MP4 e WebM é recusado",
+    "Um upload interrompido é retomado enviando apenas as partes que faltam, e o arquivo final é íntegro",
+    "Após a conclusão do upload, o vídeo passa a processando e, sem ação manual, a pronto, com duração, metadados e thumbnail gravados",
+    "Um arquivo inválido termina com status erro sem novas tentativas, e uma falha temporária é repetida até 3 vezes antes de o status passar a erro",
+    "Cada vídeo tem uma URL única, garantida por restrição de unicidade no banco",
+    "Uma requisição de trecho do vídeo recebe apenas o trecho pedido, sem exigir o download completo",
+    "O download de um vídeo pronto entrega o arquivo íntegro, sem exigir login",
+    "Um vídeo que não está pronto não pode ser reproduzido nem baixado, e só o dono pode consultar a sua situação",
+    "No teste de carga, com 20 usuários simultâneos por 5 minutos durante um upload de 10GB, as rotas de controle da API (início, retomada, conclusão e consulta) mantêm p95 menor que 150 ms",
+    "Object storage, fila e worker sobem via docker compose junto com o backend",
+    "A migration cria a tabela de vídeos com relação ao canal",
+    "O documento technical-decisions-phase-03-videos.md traz fila, estratégia de upload, streaming, processamento, thumbnail, URL única e ciclo de status decididos e justificados",
+    "A pasta docs/phases/phase-03-videos/ contém context.md, validation.md com status clean, library-refs.md, phase-03-videos.md e progress.md",
+    "O plano contém SIs no formato SI-03.x, Technical Specifications (Data Model, API Contracts, Authorization Matrix, Error Catalog e Events/Messages), Dependency Map e Deliverables",
+    "npm test e npm run test:e2e passam por completo, npx tsc --noEmit termina com código 0 e npm run lint passa",
+    "Todo o trabalho foi feito em branch feature/* criada a partir de dev, sem commit direto na main",
+    "O CLAUDE.md descreve módulo de vídeos, endpoints, fila, worker e storage sem citar arquivos ou comportamentos inexistentes"
+  ],
+  "testing_validation": {
+    "test_types": [
+      "Unitário (*.spec.ts)",
+      "Integração com banco, storage e fila reais do Compose (*.integration-spec.ts)",
+      "End-to-end via supertest (*.e2e-spec.ts)",
+      "Carga: 20 usuários simultâneos por 5 minutos nas rotas de controle da API durante um upload de 10GB",
+      "Verificação de tipos (npx tsc --noEmit) e lint (npm run lint)"
+    ],
+    "strategy": "Implementação SI a SI, avançando apenas com a suíte do SI verde, e execução da suíte completa ao final. A infraestrutura real do Compose é usada nos testes, sem mock do que pode ser exercitado de verdade. Os critérios de aceite são revisados item a item antes do push."
+  },
+  "trace": [],
+  "_interview": {
+    "stages": {
+      "1": "confirmada",
+      "2": "confirmada",
+      "3": "confirmada",
+      "4": "confirmada",
+      "5": "confirmada",
+      "6": "confirmada",
+      "7": "confirmada",
+      "8": "confirmada",
+      "9": "confirmada",
+      "10": "confirmada",
+      "11": "confirmada",
+      "12": "confirmada"
+    },
+    "hypotheses": [
+      {
+        "field": "meta.prd_owner",
+        "text": "Bruno Beltrame, obtido do usuário do git",
+        "confirmed": true
+      },
+      {
+        "field": "context.problems",
+        "text": "Prioridades e redação dos impactos deduzidas do enunciado",
+        "confirmed": true
+      },
+      {
+        "field": "goals",
+        "text": "Métricas e metas derivadas dos critérios de aceite; o enunciado não as formula como métricas",
+        "confirmed": true
+      },
+      {
+        "field": "functional_requirements",
+        "text": "Fluxos, exceções, erros e prioridade alta detalhados a partir das capacidades da fase",
+        "confirmed": true
+      },
+      {
+        "field": "risks",
+        "text": "Probabilidades, mitigações e contingências sugeridas",
+        "confirmed": true
+      },
+      {
+        "field": "non_functional_requirements",
+        "text": "Metas padrão do plugin: p95 menor que 150 ms, 99,9% em produção, logs estruturados e métricas de erro",
+        "confirmed": true
+      }
+    ],
+    "open_points": [
+      "Tecnologia de fila em aberto (TBD), a decidir na etapa de research",
+      "Mecanismos de upload direto, streaming, geração de URL e escolha do frame do thumbnail, a decidir na etapa de research",
+      "Prazo e mecanismo para vídeos parados em processando e critério de upload abandonado, a decidir na etapa de research",
+      "Limites de rate limiting das rotas de vídeo, a definir no plano (global atual: 10 requisições por minuto em nestjs-project/src/auth/auth.module.ts)",
+      "Logs estruturados e métricas de erro não existem hoje no backend e não têm critério de aceite próprio"
+    ],
+    "sources": [
+      "Enunciado do desafio colado na conversa em 2026-12-24",
+      "docs/project-plan.md",
+      "docs/diagrams/software-arch.mermaid",
+      "CLAUDE.md",
+      "nestjs-project/CLAUDE.md",
+      "nestjs-project/compose.yaml"
+    ],
+    "rejected_without_source": []
+  }
+}
