@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { Injectable } from '@nestjs/common';
 import type { VideoMetadata } from '../videos.types';
-import { endsBeforeAnnounced, type FileRange } from './container-size.util';
+import { checkContainer, type FileRange } from './container-size.util';
 import { InvalidMediaError, MediaToolError } from './media.errors';
 import { parseProbe, type ProbeOutput } from './probe-parser.util';
 
@@ -78,15 +78,19 @@ export class MediaService {
       JSON.parse(stdout.toString()) as ProbeOutput,
       contentType,
     );
-    const isCut = await endsBeforeAnnounced(contentType, (offset, length) =>
-      readRange(url, offset, length),
+    const { isCut, fragmentsSeconds } = await checkContainer(
+      contentType,
+      (offset, length) => readRange(url, offset, length),
     );
     if (isCut)
       throw new InvalidMediaError('File ends before the media it announces');
 
     return {
       metadata,
-      durationSeconds: durationSeconds ?? (await this.measureDuration(url)),
+      durationSeconds:
+        fragmentsSeconds ??
+        durationSeconds ??
+        (await this.measureDuration(url)),
     };
   }
 
