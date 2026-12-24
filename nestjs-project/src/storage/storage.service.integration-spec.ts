@@ -9,6 +9,8 @@ import { StorageService } from './storage.service';
 const MINIMUM_PART_SIZE = 5 * 1024 ** 2;
 const FIRST_PART = Buffer.alloc(MINIMUM_PART_SIZE, 'a');
 const LAST_PART = Buffer.from('the end');
+const URL_TTL_SECONDS = 10 * 60;
+const ONE_HOUR_MS = 60 * 60_000;
 
 const put = (url: string, body: Buffer) =>
   fetch(url, { method: 'PUT', body: new Uint8Array(body) });
@@ -39,7 +41,12 @@ describe('StorageService (integration)', () => {
 
   const signPart = async (uploadId: string, body: Buffer, partNumber = 1) => {
     const parts = [{ partNumber, sizeBytes: body.length }];
-    const [url] = await storage.signUploadParts(key, uploadId, parts, 60);
+    const [url] = await storage.signUploadParts(
+      key,
+      uploadId,
+      parts,
+      URL_TTL_SECONDS,
+    );
     return url;
   };
 
@@ -134,7 +141,7 @@ describe('StorageService (integration)', () => {
 
     it('should deliver only the requested range', async () => {
       const url = await storage.signPublicReadUrl(key, {
-        expiresInSeconds: 60,
+        expiresInSeconds: URL_TTL_SECONDS,
       });
 
       const range = await fetch(url, { headers: { Range: 'bytes=2-4' } });
@@ -148,7 +155,7 @@ describe('StorageService (integration)', () => {
 
     it('should name the downloaded file, whatever characters it has', async () => {
       const url = await storage.signPublicReadUrl(key, {
-        expiresInSeconds: 60,
+        expiresInSeconds: URL_TTL_SECONDS,
         downloadFilename: 'férias "2026" (1).mp4',
       });
 
@@ -161,12 +168,19 @@ describe('StorageService (integration)', () => {
     });
 
     it('should refuse an expired URL and a request without signature', async () => {
-      const url = await storage.signInternalReadUrl(key, 1);
-      expect((await fetch(url)).status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      const sign = () => storage.signInternalReadUrl(key, URL_TTL_SECONDS);
+      const valid = await sign();
+      // Signed in the past: waiting for a short URL to expire would depend on
+      // the clock of the machine running steadily.
+      jest.useFakeTimers({
+        now: Date.now() - ONE_HOUR_MS,
+        doNotFake: ['nextTick', 'queueMicrotask'],
+      });
+      const expired = await sign().finally(() => jest.useRealTimers());
 
-      expect((await fetch(url)).status).toBe(403);
-      expect((await fetch(url.split('?')[0])).status).toBe(403);
+      expect((await fetch(valid)).status).toBe(200);
+      expect((await fetch(expired)).status).toBe(403);
+      expect((await fetch(valid.split('?')[0])).status).toBe(403);
     });
   });
 });

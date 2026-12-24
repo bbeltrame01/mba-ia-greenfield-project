@@ -193,7 +193,7 @@ describe('Videos (e2e)', () => {
       });
       const url = await app
         .get(StorageService, { strict: false })
-        .signInternalReadUrl(storage_key, 60);
+        .signInternalReadUrl(storage_key, 10 * 60);
       const stored = await (await fetch(url)).arrayBuffer();
       expect(Buffer.from(stored).equals(file)).toBe(true);
     });
