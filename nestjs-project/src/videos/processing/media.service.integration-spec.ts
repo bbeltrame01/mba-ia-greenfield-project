@@ -34,6 +34,8 @@ describe('MediaService (integration)', () => {
   let server: Server;
   let baseUrl: string;
   let requests: string[];
+  /** Requests answered before storage starts to drop the connections. */
+  let answeredRequests: number;
   const files = new Map<string, Buffer>();
 
   beforeAll(async () => {
@@ -45,6 +47,10 @@ describe('MediaService (integration)', () => {
     // Plays the role of storage, with Range support.
     server = createServer((req, res) => {
       requests.push(req.url!);
+      if (requests.length > answeredRequests) {
+        req.socket.destroy();
+        return;
+      }
       const file = files.get(req.url!.split('?')[0]);
       if (!file) {
         res.writeHead(503).end();
@@ -75,6 +81,7 @@ describe('MediaService (integration)', () => {
 
   beforeEach(() => {
     requests = [];
+    answeredRequests = Infinity;
   });
 
   const serve = (name: string, content: Buffer): string => {
@@ -172,6 +179,15 @@ describe('MediaService (integration)', () => {
     await expect(media.extractFrame(url, durationSeconds)).rejects.toThrow(
       InvalidMediaError,
     );
+  });
+
+  it('should report a temporary failure when storage drops the connection halfway', async () => {
+    // The header is at the end, so FFmpeg asks for the media in a new request.
+    const url = serve('dropped.mp4', createMp4());
+    answeredRequests = 1;
+
+    await expect(media.extractFrame(url, 2)).rejects.toThrow(MediaToolError);
+    expect(requests.length).toBeGreaterThan(1);
   });
 
   it.each([
