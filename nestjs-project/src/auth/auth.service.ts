@@ -1,6 +1,6 @@
 import * as argon2 from 'argon2';
 import * as crypto from 'crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import type { StringValue } from 'ms';
 import { JwtService } from '@nestjs/jwt';
@@ -15,6 +15,7 @@ import {
   TokenExpiredException,
   TokenReuseDetectedException,
 } from '../common/exceptions/domain.exception';
+import { errorMessage } from '../common/error-message.util';
 import { MailService } from '../mail/mail.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
@@ -42,6 +43,8 @@ function jwtExpirationToMs(exp: string): number {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly usersService: UsersService,
     private readonly mailService: MailService,
@@ -68,7 +71,12 @@ export class AuthService {
     );
 
     try {
-      await this.sendConfirmation(user);
+      const rawToken = await this.createConfirmationToken(user.id);
+      await this.mailService.sendConfirmationEmail(
+        user.email,
+        user.channel.name,
+        rawToken,
+      );
     } catch (err) {
       // The client is told that the registration failed: the email has to stay
       // free for the next attempt.
@@ -126,7 +134,14 @@ export class AuthService {
       VerificationTokenType.EMAIL_CONFIRMATION,
     );
 
-    await this.sendConfirmation(user);
+    const rawToken = await this.createConfirmationToken(user.id);
+    void this.deliverInBackground('confirmation_email_failed', user.id, () =>
+      this.mailService.sendConfirmationEmail(
+        user.email,
+        user.channel.name,
+        rawToken,
+      ),
+    );
   }
 
   async refresh(
@@ -187,10 +202,12 @@ export class AuthService {
       VerificationTokenType.PASSWORD_RESET,
       this.authCfg.passwordResetTokenExpirationHours,
     );
-    await this.mailService.sendPasswordResetEmail(
-      user.email,
-      user.channel.name,
-      rawToken,
+    void this.deliverInBackground('password_reset_email_failed', user.id, () =>
+      this.mailService.sendPasswordResetEmail(
+        user.email,
+        user.channel.name,
+        rawToken,
+      ),
     );
   }
 
@@ -331,17 +348,33 @@ export class AuthService {
     return record.user;
   }
 
-  private async sendConfirmation(user: User): Promise<void> {
-    const rawToken = await this.createVerificationToken(
-      user.id,
+  private async createConfirmationToken(userId: string): Promise<string> {
+    return this.createVerificationToken(
+      userId,
       VerificationTokenType.EMAIL_CONFIRMATION,
       this.authCfg.confirmationTokenExpirationHours,
     );
-    await this.mailService.sendConfirmationEmail(
-      user.email,
-      user.channel.name,
-      rawToken,
-    );
+  }
+
+  /**
+   * For requests that answer the same whether the email is registered or not.
+   * Never awaited: an error or a delay that only registered emails get would
+   * reveal who has an account.
+   */
+  private async deliverInBackground(
+    failureEvent: string,
+    userId: string,
+    send: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await send();
+    } catch (err) {
+      this.logger.error({
+        event: failureEvent,
+        user_id: userId,
+        error: errorMessage(err),
+      });
+    }
   }
 
   private async invalidateActiveVerificationTokens(

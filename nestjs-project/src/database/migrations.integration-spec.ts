@@ -6,6 +6,7 @@ import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-CreateUsersAndChannels';
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
 import { CreateVideos1798138911914 } from './migrations/1798138911914-CreateVideos';
+import { LowercaseUserEmails1798402220317 } from './migrations/1798402220317-LowercaseUserEmails';
 import { Video } from '../videos/entities/video.entity';
 import { createTestDataSource } from '../test/create-test-data-source';
 
@@ -32,6 +33,7 @@ describe('Database migrations (integration)', () => {
           CreateUsersAndChannels1775687773260,
           CreateAuthTokens1777579850478,
           CreateVideos1798138911914,
+          LowercaseUserEmails1798402220317,
         ],
       },
     );
@@ -48,7 +50,7 @@ describe('Database migrations (integration)', () => {
   });
 
   afterAll(async () => {
-    // The second test undoes the last migration, leaving the videos table missing.
+    // The last test undoes migrations, leaving the videos table missing.
     // Re-apply so the shared DB is fully migrated when subsequent suites run.
     await dataSource.runMigrations();
     await dataSource.destroy();
@@ -57,7 +59,7 @@ describe('Database migrations (integration)', () => {
   it('should apply all migrations and create all five tables', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(3);
+    expect(ranMigrations).toHaveLength(4);
 
     const result = await dataSource.query<{ table_name: string }[]>(
       `SELECT table_name FROM information_schema.tables
@@ -96,7 +98,59 @@ describe('Database migrations (integration)', () => {
     ]);
   });
 
-  it('should revert the last migration and remove the videos table and its type', async () => {
+  describe('existing emails in mixed case', () => {
+    const insertUser = (email: string) =>
+      dataSource.query(
+        `INSERT INTO "users" ("email", "password") VALUES ($1, 'hash')`,
+        [email],
+      );
+    const storedEmails = async () => {
+      const users = await dataSource.query<{ email: string }[]>(
+        `SELECT "email" FROM "users" ORDER BY "email" COLLATE "C"`,
+      );
+      return users.map(({ email }) => email);
+    };
+
+    beforeEach(async () => {
+      await dataSource.undoLastMigration();
+    });
+
+    afterEach(async () => {
+      await dataSource.query('DELETE FROM "users"');
+      await dataSource.runMigrations();
+    });
+
+    it('should make them lowercase', async () => {
+      await insertUser('Ana@Example.com');
+      await insertUser('bia@example.com');
+
+      await dataSource.runMigrations();
+
+      expect(await storedEmails()).toEqual([
+        'ana@example.com',
+        'bia@example.com',
+      ]);
+    });
+
+    it('should stop without changing any account when two would share an email', async () => {
+      await insertUser('Ana@Example.com');
+      await insertUser('ana@example.com');
+      await insertUser('Bia@example.com');
+
+      await expect(dataSource.runMigrations()).rejects.toThrow(
+        '1 email(s) belong to more than one account',
+      );
+
+      expect(await storedEmails()).toEqual([
+        'Ana@Example.com',
+        'Bia@example.com',
+        'ana@example.com',
+      ]);
+    });
+  });
+
+  it('should revert the videos migration and remove the table and its type', async () => {
+    await dataSource.undoLastMigration();
     await dataSource.undoLastMigration();
 
     const [result] = await dataSource.query<

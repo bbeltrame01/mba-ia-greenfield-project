@@ -182,6 +182,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 - `POST /auth/register` with valid email and password returns 201 with `{ id, email }`; a channel is automatically created with nickname derived from the email prefix (sanitized)
 - `POST /auth/register` with an already-registered email returns 409 with `EMAIL_ALREADY_EXISTS`
+- Emails ignore case: `UsersService` stores and looks them up in lowercase, so `ana@x.com` and `ANA@x.com` are one account in every flow. The `LowercaseUserEmails` migration converts the stored ones, and stops without changing anything if two accounts would end up with the same email
 - `POST /auth/register` with an email whose prefix collides with an existing nickname succeeds — the channel is created with a random suffix appended to the nickname
 - Registering a new user causes a confirmation email to be delivered to the registered address, containing the user's name and a confirmation link with the token
 - Creating a user with channel is atomic — if channel creation fails, no user row is persisted
@@ -218,6 +219,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 - `POST /auth/confirm-email` with an expired token returns 401 with `TOKEN_EXPIRED`
 - `POST /auth/resend-confirmation` with a registered, unconfirmed email invalidates previous confirmation tokens, sends a new confirmation email, and returns 204 with no response body
 - `POST /auth/resend-confirmation` with a non-existent or already-confirmed email returns 204 with no response body — email existence is not revealed
+- `POST /auth/resend-confirmation` also returns 204 when the email cannot be sent, and does not wait for the mail server, since an error or a delay only for registered emails would reveal them. The failure is logged as `confirmation_email_failed`, with the `user_id`
 
 ---
 
@@ -370,6 +372,7 @@ Deliver the complete authentication lifecycle — registration with automatic ch
 
 - `POST /auth/forgot-password` with a registered email causes a password reset email to be delivered containing the user's channel name and a reset link with the token
 - `POST /auth/forgot-password` with a non-existent email returns 204 with no response body — email existence is not revealed
+- `POST /auth/forgot-password` also returns 204 when the reset email cannot be sent, and does not wait for the mail server, since an error or a delay only for registered emails would reveal them. The failure is logged as `password_reset_email_failed`, with the `user_id`
 - `POST /auth/reset-password` with a valid, unused, non-expired token and a new password returns 204 with no response body — the password is updated and all refresh tokens for that user are revoked
 - `POST /auth/reset-password` with an expired token returns 401 with `TOKEN_EXPIRED`
 - `POST /auth/reset-password` with an already-used token returns 401 with `INVALID_TOKEN`

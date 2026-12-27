@@ -5,6 +5,7 @@ import { ChannelsService } from '../channels/channels.service';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors.util';
 import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
 import { User } from './entities/user.entity';
+import { normalizeEmail } from './normalize-email.util';
 
 @Injectable()
 export class UsersService {
@@ -40,7 +41,7 @@ export class UsersService {
   private async insertUser(email: string, password: string): Promise<User> {
     try {
       return await this.userRepository.save(
-        this.userRepository.create({ email, password }),
+        this.userRepository.create({ email: normalizeEmail(email), password }),
       );
     } catch (err) {
       // A simultaneous registration can take the email after it was checked.
@@ -54,13 +55,13 @@ export class UsersService {
     return this.userRepository
       .createQueryBuilder('user')
       .addSelect('user.password')
-      .where('user.email = :email', { email })
+      .where('user.email = :email', { email: normalizeEmail(email) })
       .getOne();
   }
 
   async findByEmailWithChannel(email: string): Promise<User | null> {
     return this.userRepository.findOne({
-      where: { email },
+      where: { email: normalizeEmail(email) },
       relations: ['channel'],
     });
   }

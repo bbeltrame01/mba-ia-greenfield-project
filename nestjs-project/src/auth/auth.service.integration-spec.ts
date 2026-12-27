@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigModule, ConfigType } from '@nestjs/config';
 import type { StringValue } from 'ms';
@@ -315,6 +316,38 @@ describe('AuthService — resendConfirmation (integration)', () => {
     const newToken = tokens.find((t) => t.id !== oldToken!.id);
     expect(newToken).toBeDefined();
     expect(newToken!.used_at).toBeNull();
+  });
+
+  it('hides a mail failure and sends a working link on the next request', async () => {
+    const { id: userId } = await authService.register({
+      email: 'maildown@example.com',
+      password: 'password123',
+    });
+    jest
+      .spyOn((authService as any).mailService, 'sendConfirmationEmail')
+      .mockRejectedValueOnce(new Error('mail server is down'));
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      authService.resendConfirmation('maildown@example.com'),
+    ).resolves.toBeUndefined();
+    // The delivery is not awaited, so its failure is logged a moment later.
+    await new Promise(setImmediate);
+
+    expect(logError).toHaveBeenCalledWith({
+      event: 'confirmation_email_failed',
+      user_id: userId,
+      error: 'mail server is down',
+    });
+    logError.mockRestore();
+
+    const capturePromise = captureConfirmationToken(authService);
+    await authService.resendConfirmation('maildown@example.com');
+    await expect(
+      authService.confirm(await capturePromise),
+    ).resolves.toBeUndefined();
   });
 
   it('returns silently for a non-existent email', async () => {
@@ -707,6 +740,39 @@ describe('AuthService — forgotPassword (integration)', () => {
     });
     const unusedCount = allResetTokens.filter((t) => t.used_at === null).length;
     expect(unusedCount).toBe(1);
+  });
+
+  it('hides a mail failure and sends a working link on the next request', async () => {
+    const { userId } = await registerConfirmAndLogin(
+      authService,
+      'maildown@example.com',
+      'oldpassword',
+    );
+    jest
+      .spyOn((authService as any).mailService, 'sendPasswordResetEmail')
+      .mockRejectedValueOnce(new Error('mail server is down'));
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      authService.forgotPassword('maildown@example.com'),
+    ).resolves.toBeUndefined();
+    // The delivery is not awaited, so its failure is logged a moment later.
+    await new Promise(setImmediate);
+
+    expect(logError).toHaveBeenCalledWith({
+      event: 'password_reset_email_failed',
+      user_id: userId,
+      error: 'mail server is down',
+    });
+    logError.mockRestore();
+
+    const capturePromise = capturePasswordResetToken(authService);
+    await authService.forgotPassword('maildown@example.com');
+    await expect(
+      authService.resetPassword(await capturePromise, 'newpassword'),
+    ).resolves.toBeUndefined();
   });
 
   it('returns silently for an unregistered email', async () => {
