@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures"
+import { expect, openWithHeldScripts, test } from "./fixtures"
 
 // 1 spec → 1 file with one describe (feature = target_file stem) + N test() blocks.
 // Upstream is faked server-side by mocks/ MSW via instrumentation.ts; per-scenario
@@ -29,7 +29,10 @@ test.describe("auth-signup", () => {
     await submit.click()
     await signupRequest
 
-    await expect(page.getByRole("status")).toContainText("Conta criada!")
+    // The filter leaves out the dev server's own "Compiling..." status.
+    await expect(
+      page.getByRole("status").filter({ hasText: "Conta criada!" })
+    ).toBeVisible()
     // No session established, no redirect to an authenticated area.
     await expect(page).toHaveURL(/\/signup$/)
     const cookies = await page.context().cookies()
@@ -101,5 +104,31 @@ test.describe("auth-signup", () => {
     await page.getByRole("button", { name: "Create account" }).click()
     await signupRequest
     expect(requests.length).toBeGreaterThan(0)
+  })
+
+  test("1.4 signup-antes-do-javascript-carregar", async ({ page }) => {
+    const { release } = await openWithHeldScripts(page, "/signup")
+    const confirmPassword = page.getByLabel("Confirm Password")
+    const submit = page.getByRole("button", { name: "Create account" })
+
+    await page.getByLabel("Full Name").fill("Alice Doe")
+    await page.getByLabel("Email address").fill("alice@example.com")
+    await page.getByLabel("Password", { exact: true }).fill("Password1")
+    await confirmPassword.fill("Password1")
+    await expect(submit).toBeDisabled()
+    await expect(page.getByRole("checkbox")).toBeDisabled()
+    await confirmPassword.press("Enter")
+
+    release()
+    await expect(submit).toBeEnabled()
+    // The browser did not send the form by itself, with the password in the URL.
+    await expect(page).toHaveURL(/\/signup$/)
+
+    // Nothing has to be typed again.
+    await page.getByRole("checkbox").check()
+    await submit.click()
+    await expect(
+      page.getByRole("status").filter({ hasText: "Conta criada!" })
+    ).toBeVisible()
   })
 })

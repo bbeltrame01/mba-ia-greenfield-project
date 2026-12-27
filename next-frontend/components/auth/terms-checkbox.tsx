@@ -9,12 +9,14 @@ import { cn } from "@/lib/utils"
 type TermsCheckboxProps = {
   checked?: boolean
   onCheckedChange?: (checked: boolean) => void
+  disabled?: boolean
   className?: string
 }
 
 function TermsCheckbox({
   checked,
   onCheckedChange,
+  disabled,
   className,
 }: TermsCheckboxProps) {
   const [localChecked, setLocalChecked] = React.useState(false)
@@ -36,6 +38,7 @@ function TermsCheckbox({
         id="terms"
         checked={isChecked}
         onCheckedChange={handleCheckedChange}
+        disabled={disabled}
         className="mt-0.5 shrink-0"
       />
       <label

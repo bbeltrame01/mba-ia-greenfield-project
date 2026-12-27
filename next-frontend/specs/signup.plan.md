@@ -62,3 +62,16 @@ A tela `/signup` permite o cadastro de um novo usuário com e-mail e senha. É u
     - expect: o submit permanece bloqueado e as mensagens inline refletem as mesmas regras do backend (sem divergência client/server)
   3. Usuário corrige todos os campos para valores válidos e marca os termos
     - expect: o submit é liberado e `POST /api/auth/signup` é disparada
+
+#### 1.4. signup-antes-do-javascript-carregar
+
+**Source:** manual
+
+**Steps:**
+  1. Usuário navega para `/signup` em uma conexão lenta e preenche os campos antes de o JavaScript da página carregar
+    - expect: o botão "Create account" fica desabilitado e o checkbox de termos também
+  2. Usuário pressiona Enter em um campo
+    - expect: o navegador não envia o form por conta própria e a senha não aparece na URL
+  3. O JavaScript termina de carregar
+    - expect: o botão é habilitado e o que foi digitado continua nos campos
+    - expect: basta aceitar os termos para o envio funcionar

@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures"
+import { expect, openWithHeldScripts, test } from "./fixtures"
 
 // 1 spec → 1 file with one describe (feature = target_file stem) + N test() blocks.
 // Upstream is faked server-side by mocks/ MSW via instrumentation.ts; per-scenario
@@ -109,5 +109,31 @@ test.describe("auth-login", () => {
     await page.getByRole("button", { name: "Sign in" }).click()
     await loginRequest
     expect(requests.length).toBeGreaterThan(0)
+  })
+
+  test("1.4 login-antes-do-javascript-carregar", async ({ page }) => {
+    const { release } = await openWithHeldScripts(page, "/login")
+    const email = page.getByLabel("Email address")
+    const password = page.getByLabel("Password", { exact: true })
+    const submit = page.getByRole("button", { name: "Sign in" })
+
+    await email.fill("user@example.com")
+    await password.fill("secret123")
+    await expect(submit).toBeDisabled()
+    await password.press("Enter")
+
+    release()
+    await expect(submit).toBeEnabled()
+    // The browser did not send the form by itself, with the password in the URL.
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(email).toHaveValue("user@example.com")
+    await expect(password).toHaveValue("secret123")
+
+    const loginResponse = page.waitForResponse(
+      (r) => r.url().includes("/api/auth/login") && r.request().method() === "POST"
+    )
+    await submit.click()
+    expect((await loginResponse).status()).toBe(200)
+    await expect(page).toHaveURL(/\/login$/)
   })
 })

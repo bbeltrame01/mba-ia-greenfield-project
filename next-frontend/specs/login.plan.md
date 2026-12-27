@@ -63,3 +63,16 @@ A tela `/login` autentica um usuário com e-mail e senha e inicia a sessão. É 
     - expect: o submit permanece bloqueado e as mensagens inline espelham o backend 1:1
   3. Usuário corrige os campos para valores válidos
     - expect: o submit é liberado e `POST /api/auth/login` é disparada
+
+#### 1.4. login-antes-do-javascript-carregar
+
+**Source:** manual
+
+**Steps:**
+  1. Usuário navega para `/login` em uma conexão lenta e preenche e-mail e senha antes de o JavaScript da página carregar
+    - expect: o botão "Sign in" fica desabilitado
+  2. Usuário pressiona Enter em um campo
+    - expect: o navegador não envia o form por conta própria e a senha não aparece na URL
+  3. O JavaScript termina de carregar
+    - expect: o botão é habilitado e o que foi digitado continua nos campos
+    - expect: o envio funciona sem digitar nada de novo

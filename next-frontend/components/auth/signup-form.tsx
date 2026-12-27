@@ -13,6 +13,7 @@ import { TermsCheckbox } from "@/components/auth/terms-checkbox"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useHydrated } from "@/hooks/use-hydrated"
 import type { ApiErrorEnvelope } from "@/lib/api/contracts"
 import { mapSignupErrorToForm } from "@/lib/auth/error-mapping"
 import { cn } from "@/lib/utils"
@@ -42,6 +43,7 @@ const signupSchema = z
 type SignupValues = z.infer<typeof signupSchema>
 
 function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
+  const hydrated = useHydrated()
   const {
     register,
     handleSubmit,
@@ -50,14 +52,10 @@ function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
     setError,
     formState: { errors, isSubmitting },
   } = useForm<SignupValues>({
+    // No defaults for the text inputs: they would erase what was typed before
+    // hydration. Without them, React Hook Form reads each input as it is.
     resolver: zodResolver(signupSchema),
-    defaultValues: {
-      fullName: "",
-      email: "",
-      password: "",
-      confirmPassword: "",
-      terms: false,
-    },
+    defaultValues: { terms: false },
   })
 
   const [passwordType, setPasswordType] = React.useState<"password" | "text">(
@@ -68,7 +66,7 @@ function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
   )
   const [created, setCreated] = React.useState(false)
 
-  const passwordValue = watch("password")
+  const passwordValue = watch("password", "")
 
   async function onSubmit(values: SignupValues) {
     // RegisterDto has no declared properties in the contract source yet; the
@@ -118,6 +116,8 @@ function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
   return (
     <form
       data-slot="signup-form"
+      // If the browser ever sends this form by itself, POST keeps it out of the URL.
+      method="post"
       noValidate
       onSubmit={handleSubmit(onSubmit)}
       className={cn("flex w-full flex-col gap-6", className)}
@@ -223,6 +223,7 @@ function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
             <TermsCheckbox
               checked={field.value}
               onCheckedChange={field.onChange}
+              disabled={!hydrated}
             />
           )}
         />
@@ -232,7 +233,7 @@ function SignupForm({ className, ...props }: React.ComponentProps<"form">) {
       <Button
         type="submit"
         size="md"
-        disabled={isSubmitting}
+        disabled={!hydrated || isSubmitting}
         className="w-full"
       >
         {isSubmitting ? "Creating account…" : "Create account"}
