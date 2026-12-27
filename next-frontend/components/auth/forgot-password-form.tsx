@@ -9,6 +9,7 @@ import { FieldError } from "@/components/auth/field-error"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useHydrated } from "@/hooks/use-hydrated"
 import type { ApiErrorEnvelope } from "@/lib/api/contracts"
 import { mapForgotPasswordErrorToForm } from "@/lib/auth/error-mapping"
 import { cn } from "@/lib/utils"
@@ -26,14 +27,16 @@ function ForgotPasswordForm({
   className,
   ...props
 }: React.ComponentProps<"form">) {
+  const hydrated = useHydrated()
   const {
     register,
     handleSubmit,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<ForgotPasswordValues>({
+    // No default for the text input: it would erase what was typed before
+    // hydration. Without it, React Hook Form reads the input as it is.
     resolver: zodResolver(forgotPasswordSchema),
-    defaultValues: { email: "" },
   })
 
   const [sent, setSent] = React.useState(false)
@@ -78,6 +81,8 @@ function ForgotPasswordForm({
   return (
     <form
       data-slot="forgot-password-form"
+      // If the browser ever sends this form by itself, POST keeps it out of the URL.
+      method="post"
       noValidate
       onSubmit={handleSubmit(onSubmit)}
       className={cn("flex w-full flex-col gap-4", className)}
@@ -106,7 +111,12 @@ function ForgotPasswordForm({
         <FieldError message={errors.email?.message} />
       </div>
 
-      <Button type="submit" size="md" disabled={isSubmitting} className="w-full">
+      <Button
+        type="submit"
+        size="md"
+        disabled={!hydrated || isSubmitting}
+        className="w-full"
+      >
         {isSubmitting ? "Sending…" : "Send reset link"}
       </Button>
     </form>

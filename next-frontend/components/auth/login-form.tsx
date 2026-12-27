@@ -11,6 +11,7 @@ import { FieldError } from "@/components/auth/field-error"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useHydrated } from "@/hooks/use-hydrated"
 import type { ApiErrorEnvelope } from "@/lib/api/contracts"
 import { mapLoginErrorToForm } from "@/lib/auth/error-mapping"
 import { cn } from "@/lib/utils"
@@ -27,14 +28,16 @@ type LoginValues = z.infer<typeof loginSchema>
 
 function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
   const router = useRouter()
+  const hydrated = useHydrated()
   const {
     register,
     handleSubmit,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
+    // No defaults for the text inputs: they would erase what was typed before
+    // hydration. Without them, React Hook Form reads each input as it is.
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "", password: "" },
   })
 
   async function onSubmit(values: LoginValues) {
@@ -59,6 +62,8 @@ function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
   return (
     <form
       data-slot="login-form"
+      // If the browser ever sends this form by itself, POST keeps it out of the URL.
+      method="post"
       noValidate
       onSubmit={handleSubmit(onSubmit)}
       className={cn("flex w-full flex-col gap-4", className)}
@@ -123,7 +128,12 @@ function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
         <FieldError message={errors.password?.message} />
       </div>
 
-      <Button type="submit" size="md" disabled={isSubmitting} className="w-full">
+      <Button
+        type="submit"
+        size="md"
+        disabled={!hydrated || isSubmitting}
+        className="w-full"
+      >
         {isSubmitting ? "Signing in…" : "Sign in"}
       </Button>
     </form>

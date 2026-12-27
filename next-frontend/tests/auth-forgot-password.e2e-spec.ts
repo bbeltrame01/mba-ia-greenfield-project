@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures"
+import { expect, openWithHeldScripts, test } from "./fixtures"
 
 // 1 spec → 1 file with one describe (feature = target_file stem) + N test() blocks.
 // Upstream is faked server-side by mocks/ MSW via instrumentation.ts. The
@@ -26,7 +26,10 @@ test.describe("auth-forgot-password", () => {
     await req
 
     // Inline confirmation replaces the form within the same Card.
-    await expect(page.getByRole("status")).toContainText("Verifique seu e-mail")
+    // The filter leaves out the dev server's own "Compiling..." status.
+    await expect(
+      page.getByRole("status").filter({ hasText: "Verifique seu e-mail" })
+    ).toBeVisible()
     await expect(card).toBeVisible()
     await expect(
       page.getByRole("button", { name: "Send reset link" })
@@ -42,8 +45,10 @@ test.describe("auth-forgot-password", () => {
     await page.getByLabel("Email address").fill("nobody-unregistered@example.com")
     await page.getByRole("button", { name: "Send reset link" }).click()
 
-    const status = page.getByRole("status")
-    await expect(status).toContainText("Verifique seu e-mail")
+    const status = page
+      .getByRole("status")
+      .filter({ hasText: "Verifique seu e-mail" })
+    await expect(status).toBeVisible()
     // Identical confirmation — no reveal of account existence.
     await expect(status).not.toContainText(
       /não existe|not found|no account|conta não/i
@@ -84,6 +89,29 @@ test.describe("auth-forgot-password", () => {
     await req
 
     await expect(page.getByText(/validation failed/i)).toBeVisible()
-    await expect(page.getByRole("status")).toHaveCount(0)
+    await expect(
+      page.locator("[data-slot='forgot-password-success']")
+    ).toHaveCount(0)
+  })
+
+  test("1.4 forgot-password-antes-do-javascript-carregar", async ({ page }) => {
+    const { release } = await openWithHeldScripts(page, "/forgot-password")
+    const email = page.getByLabel("Email address")
+    const submit = page.getByRole("button", { name: "Send reset link" })
+
+    await email.fill("alice@example.com")
+    await expect(submit).toBeDisabled()
+    await email.press("Enter")
+
+    release()
+    await expect(submit).toBeEnabled()
+    // The browser did not send the form by itself, with the e-mail in the URL.
+    await expect(page).toHaveURL(/\/forgot-password$/)
+
+    // Nothing has to be typed again.
+    await submit.click()
+    await expect(
+      page.getByRole("status").filter({ hasText: "Verifique seu e-mail" })
+    ).toBeVisible()
   })
 })

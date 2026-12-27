@@ -59,3 +59,16 @@ A tela `/forgot-password` cobre a etapa de solicitação do fluxo de recuperaç�
     - expect: o submit permanece bloqueado e a mensagem inline espelha a regra do backend 1:1
   3. Usuário informa um e-mail bem-formado que dispara validação upstream (reserved trigger → `400`) e submete
     - expect: a mensagem `400` é renderizada inline abaixo do campo de e-mail (form não substituído)
+
+#### 1.4. forgot-password-antes-do-javascript-carregar
+
+**Source:** manual
+
+**Steps:**
+  1. Usuário navega para `/forgot-password` em uma conexão lenta e preenche o e-mail antes de o JavaScript da página carregar
+    - expect: o botão "Send reset link" fica desabilitado
+  2. Usuário pressiona Enter em um campo
+    - expect: o navegador não envia o form por conta própria e o e-mail não aparece na URL
+  3. O JavaScript termina de carregar
+    - expect: o botão é habilitado e o que foi digitado continua nos campos
+    - expect: o envio funciona sem digitar nada de novo
