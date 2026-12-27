@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -115,6 +115,19 @@ describe('Auth (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post('/auth/register')
         .send({ email: 'dup@example.com', password: 'password456' })
+        .expect(409);
+
+      expect(res.body.error).toBe('EMAIL_ALREADY_EXISTS');
+    });
+
+    it('returns 409 when the email differs from a registered one only in case', async () => {
+      await request(app.getHttpServer())
+        .post('/auth/register')
+        .send({ email: 'dup@example.com', password: 'password123' });
+
+      const res = await request(app.getHttpServer())
+        .post('/auth/register')
+        .send({ email: 'DUP@Example.com', password: 'password456' })
         .expect(409);
 
       expect(res.body.error).toBe('EMAIL_ALREADY_EXISTS');
@@ -292,6 +305,37 @@ describe('Auth (e2e)', () => {
         .expect(204);
     });
 
+    it('returns 204 for an unconfirmed email when the mail server is down (no leak)', async () => {
+      await captureConfirmationToken('resend@example.com');
+      jest
+        .spyOn(app.get(MailService), 'sendConfirmationEmail')
+        .mockRejectedValueOnce(new Error('mail server is down'));
+      const logError = jest.spyOn(Logger.prototype, 'error');
+      logError.mockImplementationOnce(() => undefined);
+
+      await request(app.getHttpServer())
+        .post('/auth/resend-confirmation')
+        .send({ email: 'resend@example.com' })
+        .expect(204);
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'confirmation_email_failed' }),
+      );
+      logError.mockRestore();
+    });
+
+    it('does not wait for a mail server that never answers (no leak)', async () => {
+      await captureConfirmationToken('resend@example.com');
+      jest
+        .spyOn(app.get(MailService), 'sendConfirmationEmail')
+        .mockReturnValueOnce(new Promise(() => undefined));
+
+      await request(app.getHttpServer())
+        .post('/auth/resend-confirmation')
+        .send({ email: 'resend@example.com' })
+        .expect(204);
+    });
+
     it('returns 204 for an already-confirmed email (no leak)', async () => {
       const token = await captureConfirmationToken(
         'alreadyconfirmed@example.com',
@@ -376,6 +420,16 @@ describe('Auth (e2e)', () => {
       expect(res.body.refresh_token).toBeDefined();
       expect(typeof res.body.access_token).toBe('string');
       expect(typeof res.body.refresh_token).toBe('string');
+    });
+
+    it('accepts the email in a case other than the registered one', async () => {
+      await registerConfirmAndLogin('Mixed.Case@example.com');
+
+      for (const email of ['mixed.case@example.com', 'MIXED.CASE@EXAMPLE.COM'])
+        await request(app.getHttpServer())
+          .post('/auth/login')
+          .send({ email, password: 'password123' })
+          .expect(200);
     });
 
     it('returns 401 with INVALID_CREDENTIALS on wrong password', async () => {
@@ -594,6 +648,37 @@ describe('Auth (e2e)', () => {
       await request(app.getHttpServer())
         .post('/auth/forgot-password')
         .send({ email: 'nobody@example.com' })
+        .expect(204);
+    });
+
+    it('returns 204 for a registered email when the mail server is down (no leak)', async () => {
+      await registerConfirmAndLogin('forgot@example.com');
+      jest
+        .spyOn(app.get(MailService), 'sendPasswordResetEmail')
+        .mockRejectedValueOnce(new Error('mail server is down'));
+      const logError = jest.spyOn(Logger.prototype, 'error');
+      logError.mockImplementationOnce(() => undefined);
+
+      await request(app.getHttpServer())
+        .post('/auth/forgot-password')
+        .send({ email: 'forgot@example.com' })
+        .expect(204);
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'password_reset_email_failed' }),
+      );
+      logError.mockRestore();
+    });
+
+    it('does not wait for a mail server that never answers (no leak)', async () => {
+      await registerConfirmAndLogin('forgot@example.com');
+      jest
+        .spyOn(app.get(MailService), 'sendPasswordResetEmail')
+        .mockReturnValueOnce(new Promise(() => undefined));
+
+      await request(app.getHttpServer())
+        .post('/auth/forgot-password')
+        .send({ email: 'forgot@example.com' })
         .expect(204);
     });
 

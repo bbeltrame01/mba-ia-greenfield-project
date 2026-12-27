@@ -3,6 +3,7 @@ import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
 import { ChannelsService } from '../channels/channels.service';
+import { EmailAlreadyExistsException } from '../common/exceptions/domain.exception';
 import {
   cleanAllTables,
   createTestDataSource,
@@ -60,6 +61,26 @@ describe('UsersService (integration)', () => {
         'hashed',
       );
       expect(user.channel.nickname).toBe('johndoetag');
+    });
+
+    it('stores the email in lowercase', async () => {
+      const { id, email } = await usersService.createUserWithChannel(
+        'Ana.Silva@Example.COM',
+        'hashed',
+      );
+
+      const stored = await userRepository.findOneByOrFail({ id });
+      expect(email).toBe('ana.silva@example.com');
+      expect(stored.email).toBe('ana.silva@example.com');
+    });
+
+    it('refuses an email that differs from a registered one only in case', async () => {
+      await usersService.createUserWithChannel('ana@example.com', 'hashed');
+
+      await expect(
+        usersService.createUserWithChannel('ANA@example.com', 'hashed'),
+      ).rejects.toThrow(EmailAlreadyExistsException);
+      expect(await userRepository.count()).toBe(1);
     });
 
     it('handles nickname collision by appending a random suffix', async () => {
@@ -134,6 +155,16 @@ describe('UsersService (integration)', () => {
       expect(result!.password).toBe('secret_hash');
     });
 
+    it('finds the user whatever the case of the email', async () => {
+      const { id } = await usersService.createUserWithChannel(
+        'user@example.com',
+        'hashed',
+      );
+
+      const user = await usersService.findByEmail('USER@Example.com');
+      expect(user?.id).toBe(id);
+    });
+
     it('returns null for a different email', async () => {
       await userRepository.save(
         userRepository.create({ email: 'user@example.com', password: 'hash' }),
@@ -141,6 +172,20 @@ describe('UsersService (integration)', () => {
 
       const result = await usersService.findByEmail('other@example.com');
       expect(result).toBeNull();
+    });
+  });
+
+  describe('findByEmailWithChannel', () => {
+    it('finds the user and the channel whatever the case of the email', async () => {
+      const { id } = await usersService.createUserWithChannel(
+        'user@example.com',
+        'hashed',
+      );
+
+      const user =
+        await usersService.findByEmailWithChannel('USER@Example.com');
+      expect(user?.id).toBe(id);
+      expect(user?.channel.nickname).toBe('user');
     });
   });
 });
