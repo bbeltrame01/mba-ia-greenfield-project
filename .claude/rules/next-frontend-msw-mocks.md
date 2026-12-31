@@ -79,15 +79,15 @@ Handlers in `mocks/handlers/<domain>.ts` (and per-test `server.use(...)` overrid
 **Hand-written handlers only.** No `faker`-randomized auto-generated handlers — BFF integration tests need deterministic fixture bodies to assert on specific values.
 
 ```ts
-// next-frontend/mocks/handlers/auth.ts
+// next-frontend/mocks/handlers/videos.ts
 import { http, HttpResponse } from "msw";
 import type { paths } from "@/lib/api/types.gen";
 import { env } from "@/lib/env";
 
-type GetVideoOk = paths["/videos/{id}"]["get"]["responses"][200]["content"]["application/json"];
+type GetVideoOk = paths["/videos/{publicId}"]["get"]["responses"][200]["content"]["application/json"];
 
 export const handlers = [
-  http.get(`${env.API_URL}/videos/:id`, () =>
+  http.get(`${env.API_URL}/videos/:publicId`, () =>
     HttpResponse.json<GetVideoOk>({ /* deterministic fixture body */ }),
   ),
 ];
@@ -109,8 +109,8 @@ The BFF rule (`next-frontend-bff-api.md`) says **only** `lib/api/contracts.ts` m
 
 ```ts
 server.use(
-  http.get(`${env.API_URL}/videos/:id`, () =>
-    HttpResponse.json<paths["/videos/{id}"]["get"]["responses"][404]["content"]["application/json"]>(
+  http.get(`${env.API_URL}/videos/:publicId`, () =>
+    HttpResponse.json<paths["/videos/{publicId}"]["get"]["responses"][404]["content"]["application/json"]>(
       { /* error fixture body */ },
       { status: 404 },
     ),

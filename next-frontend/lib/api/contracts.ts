@@ -12,13 +12,13 @@
  *    The alias indexes `paths` for the route's success-content type:
  *
  *      export type Video =
- *        paths["/videos/{id}"]["get"]["responses"][200]["content"]["application/json"];
+ *        paths["/videos/{publicId}"]["get"]["responses"][200]["content"]["application/json"];
  *
  * 2. **Reshape alias** — BFF projects a subset or composed shape. The alias
  *    name is named-only (does NOT index `paths`), making reshapes greppable
  *    against the wire shape:
  *
- *      export type VideoCard = Pick<Video, "id" | "title" | "thumbnailUrl">;
+ *      export type VideoCard = Pick<Video, "public_id" | "title" | "thumbnail_url">;
  *
  * Feature SIs append aliases here as endpoints are wired through the BFF.
  * The barrel starts empty by design.
