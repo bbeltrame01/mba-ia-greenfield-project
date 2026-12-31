@@ -6,12 +6,19 @@ import { cn } from "@/lib/utils"
 type BackLinkProps = {
   href: string
   className?: string
+  "aria-label"?: string
   children?: React.ReactNode
 }
 
-function BackLink({ href, className, children = "Back" }: BackLinkProps) {
+function BackLink({
+  href,
+  className,
+  children = "Back",
+  ...props
+}: BackLinkProps) {
   return (
     <Link
+      {...props}
       href={href}
       data-slot="back-link"
       className={cn(

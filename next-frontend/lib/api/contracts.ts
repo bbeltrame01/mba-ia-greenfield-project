@@ -55,3 +55,29 @@ export type RefreshTokenPair =
 // Shared error envelope (all auth 4xx responses)
 export type ApiErrorEnvelope =
   paths["/auth/register"]["post"]["responses"][400]["content"]["application/json"];
+
+// ─── Videos and channels ──────────────────────────────────────────────────────
+
+export type Video =
+  paths["/videos/{publicId}"]["get"]["responses"][200]["content"]["application/json"];
+
+export type VideoList =
+  paths["/videos"]["get"]["responses"][200]["content"]["application/json"];
+
+export type VideoCategory = NonNullable<Video["category"]>;
+export type VideoVisibility = Video["visibility"];
+
+export type VideoChanges =
+  paths["/videos/{publicId}"]["patch"]["requestBody"]["content"]["application/json"];
+
+export type NewVideo =
+  paths["/videos"]["post"]["responses"][201]["content"]["application/json"];
+
+export type Upload =
+  paths["/videos/{publicId}/upload"]["get"]["responses"][200]["content"]["application/json"];
+
+export type Channel =
+  paths["/channels/me"]["get"]["responses"][200]["content"]["application/json"];
+
+export type ChannelChanges =
+  paths["/channels/me"]["patch"]["requestBody"]["content"]["application/json"];

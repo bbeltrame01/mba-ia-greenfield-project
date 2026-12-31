@@ -29,6 +29,7 @@ import {
   startUpload,
   waitUntilProcessed,
 } from './helpers/videos-e2e';
+import { VideoStatus } from '../src/videos/videos.constants';
 
 const EMAIL = 'journey@example.com';
 const PASSWORD = 'password123';
@@ -107,6 +108,11 @@ describe('Video journey (e2e)', () => {
       .set('Authorization', owner.authorization)
       .expect(202);
     const processed = await waitUntilProcessed(api, owner, video.public_id);
+    await http().get(`/videos/${video.public_id}`).expect(403);
+    await http()
+      .post(`/videos/${video.public_id}/publication`)
+      .set('Authorization', owner.authorization)
+      .expect(200);
     await http()
       .post('/auth/logout')
       .set('Authorization', owner.authorization)
@@ -147,7 +153,13 @@ describe('Video journey (e2e)', () => {
           .post(`/videos/${video.public_id}/upload/completion`)
           .set('Authorization', owner.authorization)
           .expect(202);
-        return waitUntilProcessed(api, owner, video.public_id);
+        const processed = await waitUntilProcessed(api, owner, video.public_id);
+        if (processed.status === VideoStatus.READY)
+          await http()
+            .post(`/videos/${video.public_id}/publication`)
+            .set('Authorization', owner.authorization)
+            .expect(200);
+        return processed;
       }),
     );
 

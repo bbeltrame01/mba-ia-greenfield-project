@@ -7,14 +7,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { server } from "@/mocks/server"
 import { LoginForm } from "../login-form"
 
-const { refreshMock } = vi.hoisted(() => ({ refreshMock: vi.fn() }))
+const { refreshMock, replaceMock } = vi.hoisted(() => ({
+  refreshMock: vi.fn(),
+  replaceMock: vi.fn(),
+}))
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: refreshMock }),
+  useRouter: () => ({ refresh: refreshMock, replace: replaceMock }),
 }))
 
 beforeEach(() => {
   refreshMock.mockClear()
+  replaceMock.mockClear()
 })
 
 function envelope(statusCode: number, message: string) {
@@ -27,7 +31,7 @@ async function fillValid(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("<LoginForm /> wiring", () => {
-  it("submits a typed payload, refreshes on 200, and exposes no tokens", async () => {
+  it("submits a typed payload, goes to the home page on 200, and exposes no tokens", async () => {
     const user = userEvent.setup()
     const received: Record<string, unknown>[] = []
     server.use(
@@ -43,6 +47,9 @@ describe("<LoginForm /> wiring", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }))
 
     await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1))
+    expect(replaceMock).toHaveBeenCalledExactlyOnceWith("/")
+    // Stays blocked while the home page loads, so the form is not sent twice.
+    expect(screen.getByRole("button")).toBeDisabled()
     expect(received).toHaveLength(1)
     expect(received[0]).toEqual({
       email: "alice@example.com",
@@ -68,7 +75,9 @@ describe("<LoginForm /> wiring", () => {
 
     const alert = await screen.findByRole("alert")
     expect(alert).toHaveTextContent("Credenciais inválidas")
+    expect(replaceMock).not.toHaveBeenCalled()
     expect(refreshMock).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled()
   })
 
   it("maps a 403 to an email-not-confirmed alert with a resend CTA", async () => {

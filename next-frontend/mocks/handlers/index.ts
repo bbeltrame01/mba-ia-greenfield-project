@@ -1,4 +1,5 @@
 import { handlers as authHandlers } from "./auth";
+import { handlers as catalogHandlers } from "./catalog";
 import { handlers as seedHandlers } from "./_seed";
 
-export const handlers = [...authHandlers, ...seedHandlers];
+export const handlers = [...authHandlers, ...catalogHandlers, ...seedHandlers];

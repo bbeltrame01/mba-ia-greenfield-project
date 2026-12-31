@@ -1,5 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { VideoErrorCode, VideoStatus } from '../videos.constants';
+import {
+  VideoCategory,
+  VideoErrorCode,
+  VideoStatus,
+  VideoVisibility,
+} from '../videos.constants';
 
 export class VideoMetadataDto {
   @ApiProperty({ enum: ['mp4', 'webm'] })
@@ -24,7 +29,45 @@ export class VideoMetadataDto {
   bit_rate: number | null;
 }
 
+export class VideoChannelDto {
+  @ApiProperty({ example: 'maria' })
+  nickname: string;
+
+  @ApiProperty({ example: 'Maria Souza' })
+  name: string;
+}
+
 export class VideoResponseDto {
+  @ApiProperty({ type: VideoChannelDto })
+  channel: VideoChannelDto;
+
+  @ApiProperty({ type: String, nullable: true })
+  description: string | null;
+
+  @ApiProperty({
+    enum: VideoCategory,
+    enumName: 'VideoCategory',
+    nullable: true,
+  })
+  category: VideoCategory | null;
+
+  @ApiProperty({ enum: VideoVisibility, enumName: 'VideoVisibility' })
+  visibility: VideoVisibility;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'Null while the video is a draft',
+  })
+  published_at: Date | null;
+
+  @ApiProperty({ example: 1200 })
+  views: number;
+
+  @ApiProperty({ example: 'holidays.mp4' })
+  original_filename: string;
+
   @ApiProperty({ example: 'dQw4w9WgXcQ' })
   public_id: string;
 

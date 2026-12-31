@@ -44,8 +44,12 @@ test.describe("auth-login", () => {
       )
       .toBe(true)
 
-    // No invalid-credentials / not-confirmed alert on success.
-    await expect(page.locator("[data-slot='form-error']")).toHaveCount(0)
+    // The person lands on the home page and sees who is signed in.
+    await expect(page).toHaveURL("/")
+    await page.getByRole("button", { name: "Account menu" }).click()
+    await expect(page.getByText("user@example.com")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "Sign in" })).toHaveCount(0)
   })
 
   test("1.2 login-erros-401-403-400", async ({ page }) => {
@@ -134,6 +138,48 @@ test.describe("auth-login", () => {
     )
     await submit.click()
     expect((await loginResponse).status()).toBe(200)
-    await expect(page).toHaveURL(/\/login$/)
+    await expect(page).toHaveURL("/")
+  })
+
+  test("1.5 sair-e-entrar-com-outra-conta", async ({ page }) => {
+    async function signIn(email: string) {
+      await page.getByLabel("Email address").fill(email)
+      await page.getByLabel("Password", { exact: true }).fill("secret123")
+      await page.getByRole("button", { name: "Sign in" }).click()
+      await expect(page).toHaveURL("/")
+      await openAccountMenu()
+      await expect(page.getByText(email)).toBeVisible()
+    }
+    const openAccountMenu = () =>
+      page.getByRole("button", { name: "Account menu" }).click()
+    await page.goto("/login")
+    await signIn("first@example.com")
+
+    // The session survives a full reload.
+    await page.reload()
+    await openAccountMenu()
+    await expect(page.getByText("first@example.com")).toBeVisible()
+
+    await page.getByRole("button", { name: "Sign out" }).click()
+    await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible()
+    await expect(page.getByText("first@example.com")).toHaveCount(0)
+    expect(
+      (await page.context().cookies()).some((c) => c.name.includes("session"))
+    ).toBe(false)
+    await page.reload()
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0)
+
+    // Client-side navigation back in must not show the previous state.
+    await page.getByRole("link", { name: "Sign in" }).click()
+    await expect(page).toHaveURL("/login")
+    await signIn("second@example.com")
+    await expect(page.getByText("first@example.com")).toHaveCount(0)
+  })
+
+  test("1.6 pagina-inicial-sem-sessao", async ({ page }) => {
+    await page.goto("/")
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0)
+    await page.getByRole("link", { name: "Sign up" }).click()
+    await expect(page).toHaveURL("/signup")
   })
 })

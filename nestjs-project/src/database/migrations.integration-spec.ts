@@ -7,6 +7,7 @@ import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
 import { CreateVideos1798138911914 } from './migrations/1798138911914-CreateVideos';
 import { LowercaseUserEmails1798402220317 } from './migrations/1798402220317-LowercaseUserEmails';
+import { AddVideoPublication1798700000000 } from './migrations/1798700000000-AddVideoPublication';
 import { Video } from '../videos/entities/video.entity';
 import { createTestDataSource } from '../test/create-test-data-source';
 
@@ -19,7 +20,11 @@ const MANAGED_TABLES = [
 ];
 
 // Types outlive the tables that use them, so they are dropped on their own.
-const MANAGED_ENUMS = ['verification_tokens_type_enum', 'videos_status_enum'];
+const MANAGED_ENUMS = [
+  'verification_tokens_type_enum',
+  'videos_status_enum',
+  'videos_visibility_enum',
+];
 
 describe('Database migrations (integration)', () => {
   let dataSource: DataSource;
@@ -34,6 +39,7 @@ describe('Database migrations (integration)', () => {
           CreateAuthTokens1777579850478,
           CreateVideos1798138911914,
           LowercaseUserEmails1798402220317,
+          AddVideoPublication1798700000000,
         ],
       },
     );
@@ -59,7 +65,7 @@ describe('Database migrations (integration)', () => {
   it('should apply all migrations and create all five tables', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(4);
+    expect(ranMigrations).toHaveLength(5);
 
     const result = await dataSource.query<{ table_name: string }[]>(
       `SELECT table_name FROM information_schema.tables
@@ -112,6 +118,8 @@ describe('Database migrations (integration)', () => {
     };
 
     beforeEach(async () => {
+      // Back to before the lowercase migration, the second newest.
+      await dataSource.undoLastMigration();
       await dataSource.undoLastMigration();
     });
 
@@ -150,6 +158,7 @@ describe('Database migrations (integration)', () => {
   });
 
   it('should revert the videos migration and remove the table and its type', async () => {
+    await dataSource.undoLastMigration();
     await dataSource.undoLastMigration();
     await dataSource.undoLastMigration();
 

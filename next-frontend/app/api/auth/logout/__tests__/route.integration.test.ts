@@ -62,6 +62,35 @@ describe("POST /api/auth/logout", () => {
     expect(session.isLoggedIn).toBeFalsy();
   });
 
+  it("revokes the session upstream even when the access token has expired", async () => {
+    const refreshedWith: unknown[] = [];
+    const revokedWith: (string | null)[] = [];
+    server.use(
+      http.post(`${env.API_URL}/auth/logout`, ({ request }) => {
+        const authorization = request.headers.get("authorization");
+        revokedWith.push(authorization);
+        const expired = authorization !== "Bearer renewed-at";
+        return new HttpResponse(null, { status: expired ? 401 : 204 });
+      }),
+      http.post(`${env.API_URL}/auth/refresh`, async ({ request }) => {
+        refreshedWith.push(await request.json());
+        return HttpResponse.json({ access_token: "renewed-at", refresh_token: "renewed-rt" });
+      })
+    );
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(204);
+    expect(refreshedWith).toEqual([{ refresh_token: "active-rt" }]);
+    expect(revokedWith).toEqual(["Bearer active-at", "Bearer renewed-at"]);
+    expect((await getSession()).isLoggedIn).toBeFalsy();
+  });
+
+  it("returns 204 and destroys the session when the API is unreachable", async () => {
+    server.use(http.post(`${env.API_URL}/auth/logout`, () => HttpResponse.error()));
+    const res = await POST(makeRequest());
+    expect(res.status).toBe(204);
+    expect((await getSession()).isLoggedIn).toBeFalsy();
+  });
+
   it("forwards the client address so the API limits each person separately", async () => {
     let forwardedFor: string | null = null;
     server.use(

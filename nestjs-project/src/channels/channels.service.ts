@@ -2,6 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { isPgUniqueViolationOnColumn } from '../common/database/pg-errors.util';
 import { appendRandomSuffix, sanitizeNickname } from './nickname.util';
+import {
+  NicknameTakenException,
+  UnknownChannelException,
+} from './channels.exceptions';
+import type { UpdateChannelDto } from './dto/channel.dto';
 import { Channel } from './entities/channel.entity';
 
 const NICKNAME_COLUMN = 'nickname';
@@ -55,6 +60,40 @@ export class ChannelsService {
     return this.dataSource
       .getRepository(Channel)
       .findOneBy({ user_id: userId });
+  }
+
+  async getByUserId(userId: string): Promise<Channel> {
+    const channel = await this.findByUserId(userId);
+    if (!channel) throw new UnknownChannelException();
+    return channel;
+  }
+
+  async getByNickname(nickname: string): Promise<Channel> {
+    // The nickname comes from the URL: only text that a nickname can hold.
+    const channel = /^[a-z0-9_-]{1,50}$/.test(nickname)
+      ? await this.dataSource.getRepository(Channel).findOneBy({ nickname })
+      : null;
+    if (!channel) throw new UnknownChannelException();
+    return channel;
+  }
+
+  async updateByUserId(
+    userId: string,
+    changes: UpdateChannelDto,
+  ): Promise<Channel> {
+    const channel = await this.getByUserId(userId);
+    const defined = Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value !== undefined),
+    );
+    if (Object.keys(defined).length === 0) return channel;
+    try {
+      await this.dataSource.getRepository(Channel).update(channel.id, defined);
+    } catch (err) {
+      if (isPgUniqueViolationOnColumn(err, NICKNAME_COLUMN))
+        throw new NicknameTakenException();
+      throw err;
+    }
+    return this.getByUserId(userId);
   }
 
   async deleteByUserId(userId: string): Promise<void> {

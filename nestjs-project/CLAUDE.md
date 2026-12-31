@@ -173,11 +173,19 @@ Decisions and their reasons: `docs/decisions/technical-decisions-phase-03-videos
 | `POST /videos` | Authenticated | Creates the draft and returns one signed URL per 64 MiB part |
 | `GET /videos/:publicId/upload` | Owner | Resumes: lists received parts, signs the missing ones |
 | `POST /videos/:publicId/upload/completion` | Owner | Checks the file in storage and queues the processing; safe to repeat |
-| `GET /videos/:publicId` | Anyone when `ready`, otherwise the owner | Status, metadata, thumbnail |
-| `GET /videos/:publicId/stream` | Anyone when `ready` | 302 to storage, which answers `Range` requests |
-| `GET /videos/:publicId/download` | Anyone when `ready` | 302 to storage, as an attachment |
+| `GET /videos/:publicId` | Anyone when published, otherwise the owner | Details, status, thumbnail |
+| `GET /videos/:publicId/stream` | Anyone when published; the owner when `ready` | 302 to storage, which answers `Range` requests |
+| `GET /videos/:publicId/download` | Same as `stream` | 302 to storage, as an attachment |
+| `GET /videos` | Anyone | Published public videos; `q`, `category`, `channel`, `sort`, `page`, `limit` |
+| `GET /videos/mine` | Authenticated | Every video of the person |
+| `PATCH /videos/:publicId` | Owner | Title, description, category, visibility |
+| `POST`, `DELETE /videos/:publicId/publication` | Owner | Publishes (only `ready`) or returns to draft |
+| `POST /videos/:publicId/thumbnail` and `…/completion` | Owner | Signed URL for a custom thumbnail, then confirms it |
+| `POST /videos/:publicId/views` | Anyone | Counts a view of a published video |
+| `GET`, `PATCH /channels/me` | Authenticated | Own channel |
+| `GET /channels/:nickname` | Anyone | Public channel page |
 
-Status cycle: `draft → processing → ready | error`.
+Status cycle: `draft → processing → ready | error`. Publication is separate from it: a video is published when `published_at` is set, and `unlisted` videos stay out of `GET /videos`.
 
 - `src/videos/uploads/` — start, resume and complete an upload
 - `src/videos/lifecycle/` — status changes and job publishing, shared by the API and the worker. **Never write `video.status` elsewhere:** `VideoLifecycleService` changes it with an `UPDATE` that also checks the current status

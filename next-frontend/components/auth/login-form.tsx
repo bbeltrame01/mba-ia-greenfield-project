@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label"
 import { useHydrated } from "@/hooks/use-hydrated"
 import type { ApiErrorEnvelope } from "@/lib/api/contracts"
 import { mapLoginErrorToForm } from "@/lib/auth/error-mapping"
+import { safeNext } from "@/lib/auth/safe-next"
 import { cn } from "@/lib/utils"
 
 // Client-side validation mirror (authored per phase-02-auth-frontend/TD-04 —
@@ -29,6 +30,8 @@ type LoginValues = z.infer<typeof loginSchema>
 function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
   const router = useRouter()
   const hydrated = useHydrated()
+  // Stays blocked while the next page loads, so the form is not sent twice.
+  const [signedIn, setSignedIn] = React.useState(false)
   const {
     register,
     handleSubmit,
@@ -56,6 +59,9 @@ function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
     // On 200 the BFF has already sealed the iron-session cookie (tokens never
     // cross to the browser, per TD-02). Refresh so server chrome reflects the
     // authenticated session (per phase-02-auth-frontend/TD-06).
+    setSignedIn(true)
+    const next = new URLSearchParams(window.location.search).get("next")
+    router.replace(safeNext(next))
     router.refresh()
   }
 
@@ -131,10 +137,10 @@ function LoginForm({ className, ...props }: React.ComponentProps<"form">) {
       <Button
         type="submit"
         size="md"
-        disabled={!hydrated || isSubmitting}
+        disabled={!hydrated || isSubmitting || signedIn}
         className="w-full"
       >
-        {isSubmitting ? "Signing in…" : "Sign in"}
+        {isSubmitting || signedIn ? "Signing in…" : "Sign in"}
       </Button>
     </form>
   )
