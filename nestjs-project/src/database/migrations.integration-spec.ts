@@ -8,6 +8,11 @@ import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-Create
 import { CreateVideos1798138911914 } from './migrations/1798138911914-CreateVideos';
 import { LowercaseUserEmails1798402220317 } from './migrations/1798402220317-LowercaseUserEmails';
 import { AddVideoPublication1798700000000 } from './migrations/1798700000000-AddVideoPublication';
+import { AddSocialInteractions1798753109508 } from './migrations/1798753109508-AddSocialInteractions';
+import { CommentReaction } from '../comments/entities/comment-reaction.entity';
+import { Comment } from '../comments/entities/comment.entity';
+import { VideoReaction } from '../reactions/entities/video-reaction.entity';
+import { Subscription } from '../subscriptions/entities/subscription.entity';
 import { Video } from '../videos/entities/video.entity';
 import { createTestDataSource } from '../test/create-test-data-source';
 
@@ -17,6 +22,10 @@ const MANAGED_TABLES = [
   'refresh_tokens',
   'verification_tokens',
   'videos',
+  'video_reactions',
+  'comments',
+  'comment_reactions',
+  'subscriptions',
 ];
 
 // Types outlive the tables that use them, so they are dropped on their own.
@@ -24,6 +33,8 @@ const MANAGED_ENUMS = [
   'verification_tokens_type_enum',
   'videos_status_enum',
   'videos_visibility_enum',
+  'video_reactions_type_enum',
+  'comment_reactions_type_enum',
 ];
 
 describe('Database migrations (integration)', () => {
@@ -31,7 +42,17 @@ describe('Database migrations (integration)', () => {
 
   beforeAll(async () => {
     dataSource = createTestDataSource(
-      [User, Channel, RefreshToken, VerificationToken, Video],
+      [
+        User,
+        Channel,
+        RefreshToken,
+        VerificationToken,
+        Video,
+        VideoReaction,
+        Comment,
+        CommentReaction,
+        Subscription,
+      ],
       {
         synchronize: false,
         migrations: [
@@ -40,6 +61,7 @@ describe('Database migrations (integration)', () => {
           CreateVideos1798138911914,
           LowercaseUserEmails1798402220317,
           AddVideoPublication1798700000000,
+          AddSocialInteractions1798753109508,
         ],
       },
     );
@@ -62,10 +84,10 @@ describe('Database migrations (integration)', () => {
     await dataSource.destroy();
   });
 
-  it('should apply all migrations and create all five tables', async () => {
+  it('should apply all migrations and create all nine tables', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(5);
+    expect(ranMigrations).toHaveLength(6);
 
     const result = await dataSource.query<{ table_name: string }[]>(
       `SELECT table_name FROM information_schema.tables
@@ -77,9 +99,13 @@ describe('Database migrations (integration)', () => {
     const tableNames = result.map((r) => r.table_name);
     expect(tableNames).toEqual([
       'channels',
+      'comment_reactions',
+      'comments',
       'refresh_tokens',
+      'subscriptions',
       'users',
       'verification_tokens',
+      'video_reactions',
       'videos',
     ]);
   });
@@ -118,7 +144,8 @@ describe('Database migrations (integration)', () => {
     };
 
     beforeEach(async () => {
-      // Back to before the lowercase migration, the second newest.
+      // Back to before the lowercase migration, the third newest.
+      await dataSource.undoLastMigration();
       await dataSource.undoLastMigration();
       await dataSource.undoLastMigration();
     });
@@ -155,6 +182,18 @@ describe('Database migrations (integration)', () => {
         'ana@example.com',
       ]);
     });
+  });
+
+  it('should revert the social migration and keep the videos', async () => {
+    await dataSource.undoLastMigration();
+
+    const [result] = await dataSource.query<
+      { comments: string | null; videos: string | null }[]
+    >(
+      `SELECT to_regclass('comments')::text AS comments,
+              to_regclass('videos')::text AS videos`,
+    );
+    expect(result).toEqual({ comments: null, videos: 'videos' });
   });
 
   it('should revert the videos migration and remove the table and its type', async () => {
