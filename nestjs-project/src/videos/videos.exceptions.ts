@@ -22,6 +22,12 @@ export class VideoNotReadyException extends DomainException {
   }
 }
 
+export class VideoNotPublishedException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_PUBLISHED', 409, 'Video is not published yet');
+  }
+}
+
 export class VideoTooLargeException extends DomainException {
   constructor() {
     super('VIDEO_TOO_LARGE', 413, 'Video exceeds the 10GB limit');

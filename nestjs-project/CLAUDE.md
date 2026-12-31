@@ -203,6 +203,29 @@ Status cycle: `draft → processing → ready | error`. Publication is separate 
 - Keep the FFmpeg input restrictions in `media.service.ts`: without them, a playlist disguised as a video makes the worker open addresses chosen by its author
 - Routes that need another rate limit use the decorators in `src/videos/decorators/`
 
+## Likes, comments and subscriptions
+
+| Endpoint | Access | Purpose |
+|----------|--------|---------|
+| `GET /videos/:publicId/reaction` | Anyone | Likes, dislikes and your choice |
+| `PUT`, `DELETE /videos/:publicId/reaction` | Authenticated | `{ "type": "like" \| "dislike" }`, or take it back |
+| `GET /liked-videos` | Authenticated | Published videos you like now, latest like first |
+| `GET /videos/:publicId/comments` | Anyone | Comments, newest first, without replies |
+| `POST /videos/:publicId/comments` | Authenticated | `body`, and `parent_id` to reply |
+| `GET /comments/:commentId/replies` | Anyone | Replies, oldest first |
+| `DELETE /comments/:commentId` | Author | Removes the comment and its replies |
+| `PUT`, `DELETE /comments/:commentId/reaction` | Authenticated | Like or dislike a comment |
+| `GET /channels/:nickname/subscription` | Anyone | Subscriber count; `subscribed` and `own` for who asks |
+| `PUT`, `DELETE /channels/:nickname/subscription` | Authenticated | Follow or stop following |
+| `GET /subscriptions`, `GET /subscriptions/videos` | Authenticated | Followed channels and their public videos |
+
+- Modules: `src/reactions/`, `src/comments/`, `src/subscriptions/`. They reach videos through `VideosService.getPublished` and `listChosen`
+- Only published videos take reactions and comments. A video that goes back to draft leaves the liked list, and returns with it when published again
+- One reaction per person and target, held by the primary key
+- Replies are one level deep
+- Nobody subscribes to their own channel (`403 CANNOT_SUBSCRIBE_OWN_CHANNEL`)
+- Routes counted per user use `src/common/decorators/interaction-throttle.decorators.ts`
+
 ## Observability
 
 - Both processes log one JSON object per line. Video events carry `event` and `video_id`; failed requests carry the route, the status and `video_public_id`

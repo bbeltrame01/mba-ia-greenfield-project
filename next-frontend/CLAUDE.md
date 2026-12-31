@@ -120,7 +120,9 @@ This project follows a **strict BFF model**: the browser never talks to the Nest
 
 #### Client address
 
-Every Route Handler that calls the API passes `clientAddressHeaders(request)` (`lib/api/client-address.ts`). Without it, the API sees only the frontend server, and all users share a single rate limit. The API must list the frontend in `TRUSTED_PROXIES`, and in production the reverse proxy in front of the frontend must append the real address to `X-Forwarded-For`: Next.js keeps whatever value the client sent.
+Every Route Handler that calls the API passes `clientAddressHeaders(request)` (`lib/api/client-address.ts`), and so does the token renewal in `lib/auth/refresh.ts`. Without it, the API sees only the frontend server, and all users share a single rate limit. The API must list the frontend in `TRUSTED_PROXIES`, and in production the reverse proxy in front of the frontend must append the real address to `X-Forwarded-For`: Next.js keeps whatever value the client sent.
+
+A renewal refused with 429 or 5xx keeps the session and hands that answer to the browser. Only a refresh token that is no longer good ends the session.
 
 #### OpenAPI contract — single source of truth for wire shapes
 
@@ -145,7 +147,7 @@ Source of decisions: `docs/decisions/technical-decisions-next-frontend-openapi-t
 
 The concrete value of `API_URL` depends on Docker Compose topology (e.g., `http://nestjs-api:3000` on a shared Compose network vs `http://host.docker.internal:3000` from a separate stack). The stacks are currently separate — networking integration is deferred to its own infra task; in the meantime, `.env.local` carries whichever value the local environment can reach.
 
-Screens: `/` (catalogue, `?q`, `?category`, `?page`), `/watch/[publicId]`, `/channel/[nickname]` and, behind sign-in (`requireSession`, which returns through `/login?next=`), `/studio/videos`, `/studio/upload`, `/studio/videos/[publicId]/edit` and `/studio/channel`. They live in the `app/(main)` route group, inside `components/layout/app-shell.tsx`. Likes, comments and subscriptions are shown disabled: the API does not have them. The design (`FC Tube sem padrão.fig`) is dark only.
+Screens: `/` (catalogue, `?q`, `?category`, `?page`), `/watch/[publicId]`, `/channel/[nickname]` and, behind sign-in (`requireSession`, which returns through `/login?next=`), `/liked`, `/subscriptions`, `/studio/videos`, `/studio/upload`, `/studio/videos/[publicId]/edit` and `/studio/channel`. They live in the `app/(main)` route group, inside `components/layout/app-shell.tsx`. Likes, comments and subscriptions are in `components/social/`: the watch and channel pages load them in the browser, with `read()` for what anyone may see (an ended session does not send the person to sign in) and `api()` for what needs an account. The design (`FC Tube sem padrão.fig`) is dark only.
 
 Server Components read public data with `lib/api/server.ts`; Client Components call `/api/**` with `lib/api/browser.ts`, and those Route Handlers forward through `lib/api/proxy.ts`. The API serves video: `GET /videos/:publicId/stream` and `/download` answer 302 to a signed URL of the Object Storage (S3/MinIO), so the file bytes never go through the API. See `nestjs-project/CLAUDE.md`, section Videos.
 

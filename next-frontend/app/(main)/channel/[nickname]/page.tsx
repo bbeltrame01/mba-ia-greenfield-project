@@ -2,6 +2,7 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 
 import { Avatar } from "@/components/layout/avatar"
+import { SubscribeButton } from "@/components/social/subscribe-button"
 import { Button } from "@/components/ui/button"
 import { Chip } from "@/components/videos/chip"
 import { Pagination } from "@/components/videos/pagination"
@@ -53,13 +54,10 @@ export default async function ChannelPage({
             </p>
           )}
         </div>
-        {own ? (
+        <SubscribeButton key={nickname} nickname={nickname} />
+        {own && (
           <Button asChild variant="secondary">
             <Link href="/studio/channel">Edit Channel</Link>
-          </Button>
-        ) : (
-          <Button disabled title="Coming soon">
-            Subscribe
           </Button>
         )}
       </header>

@@ -1,8 +1,8 @@
 import Link from "next/link"
 
 import { Avatar } from "@/components/layout/avatar"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { CommentSection } from "@/components/social/comment-section"
+import { SubscribeButton } from "@/components/social/subscribe-button"
 import { VideoActions } from "@/components/videos/video-actions"
 import { VideoPlayer } from "@/components/videos/video-player"
 import type { Video } from "@/lib/api/contracts"
@@ -36,11 +36,16 @@ function WatchView({ video }: { video: Video }) {
           >
             {video.channel.name}
           </Link>
-          <Button disabled title="Coming soon">
-            Subscribe
-          </Button>
+          <SubscribeButton
+            key={video.channel.nickname}
+            nickname={video.channel.nickname}
+          />
         </div>
-        <VideoActions publicId={video.public_id} />
+        <VideoActions
+          key={video.public_id}
+          publicId={video.public_id}
+          published={!!video.published_at}
+        />
       </div>
 
       <section
@@ -69,14 +74,13 @@ function WatchView({ video }: { video: Video }) {
         )}
       </section>
 
-      <section aria-label="Comments" className="flex flex-col gap-3">
-        <h2 className="text-h3">Comments</h2>
-        <Input
-          disabled
-          aria-label="Add a comment"
-          placeholder="Comments are coming soon"
-        />
-      </section>
+      {video.published_at ? (
+        <CommentSection key={video.public_id} publicId={video.public_id} />
+      ) : (
+        <p className="text-muted-foreground">
+          Likes and comments open once the video is published.
+        </p>
+      )}
     </div>
   )
 }

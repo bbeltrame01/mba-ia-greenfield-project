@@ -6,7 +6,7 @@ import { destroySession, getSession } from "@/lib/auth/session";
 export async function POST(request: Request) {
   // Call upstream to revoke refresh tokens; ignore the result —
   // logout is idempotent locally regardless of upstream response.
-  await withRefresh(async () => {
+  await withRefresh(request, async () => {
     const session = await getSession();
     const { response } = await upstream.POST("/auth/logout", {
       headers: {

@@ -28,6 +28,7 @@ import {
   UploadIncompleteException,
   VideoAccessDeniedException,
   VideoNotFoundException,
+  VideoNotPublishedException,
   VideoNotReadyException,
 } from './videos.exceptions';
 
@@ -43,8 +44,35 @@ export class VideosService {
   /** A published video is open to anyone; a draft only to its owner. */
   async getVisible(publicId: string, userId?: string): Promise<Video> {
     const video = await this.find(publicId);
-    if (!isWatchable(video)) assertOwner(video, userId);
+    if (!isPublished(video)) assertOwner(video, userId);
     return video;
+  }
+
+  /** The video that people can react to and comment on. */
+  async getPublished(publicId: string, userId?: string): Promise<Video> {
+    const video = await this.getVisible(publicId, userId);
+    if (!isPublished(video)) throw new VideoNotPublishedException();
+    return video;
+  }
+
+  /** Published videos that `scope` picks and orders, for lists of a person. */
+  async listChosen(
+    { page = 1, limit = DEFAULT_PAGE_SIZE }: { page?: number; limit?: number },
+    scope: (builder: SelectQueryBuilder<Video>) => void,
+  ): Promise<VideoListResponseDto> {
+    const builder = this.listing({})
+      .andWhere('video.status = :status', { status: VideoStatus.READY })
+      .andWhere('video.published_at IS NOT NULL');
+    scope(builder);
+    // Every join is to one row per video, so a plain offset counts videos.
+    const [videos, total] = await builder
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getManyAndCount();
+    const items = await Promise.all(
+      videos.map((video) => this.toResponse(video)),
+    );
+    return { items, total, page, limit };
   }
 
   /** Public and published videos, for the home page and the channel pages. */
@@ -148,7 +176,7 @@ export class VideosService {
   /** Counts only views of published videos; a draft preview does not count. */
   async registerView(publicId: string): Promise<void> {
     const video = await this.find(publicId);
-    if (!isWatchable(video)) return;
+    if (!isPublished(video)) return;
     // `updated_at` tells when the video changed, and a view does not change it.
     await this.videos
       .createQueryBuilder()
@@ -251,7 +279,7 @@ export class VideosService {
   private async getReady(publicId: string, userId?: string): Promise<Video> {
     const video = await this.find(publicId);
     if (video.status !== VideoStatus.READY) throw new VideoNotReadyException();
-    if (!isWatchable(video)) assertOwner(video, userId);
+    if (!isPublished(video)) assertOwner(video, userId);
     return video;
   }
 
@@ -267,7 +295,7 @@ export class VideosService {
   }
 }
 
-function isWatchable(video: Video): boolean {
+export function isPublished(video: Video): boolean {
   return video.status === VideoStatus.READY && video.published_at !== null;
 }
 
