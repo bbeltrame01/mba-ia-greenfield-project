@@ -190,7 +190,7 @@ Status cycle: `draft → processing → ready | error`.
 
 - File bytes never go through the API: sign a URL instead
 - `S3_ENDPOINT` is used between containers; `S3_PUBLIC_ENDPOINT` only signs URLs that clients receive. A signature is valid only for the host it was made for
-- Responses expose `public_id`, never the internal `id`
+- Responses identify a video by `public_id`: never add the internal `id` as a field, nor accept it in a route. It still shows in the path of the signed URLs, because the storage keys contain it; it gives no access by itself
 - Signed URLs give access to the file: keep them out of logs and error messages
 - Keep the FFmpeg input restrictions in `media.service.ts`: without them, a playlist disguised as a video makes the worker open addresses chosen by its author
 - Routes that need another rate limit use the decorators in `src/videos/decorators/`
