@@ -321,6 +321,7 @@ describe('Videos under adverse conditions (e2e)', () => {
   it('should limit public queries by address', async () => {
     const { public_id } = await createVideo(dataSource, owner.channel, {
       status: VideoStatus.READY,
+      published_at: new Date(),
     });
 
     for (let i = 0; i < 600; i++)

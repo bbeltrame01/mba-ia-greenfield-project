@@ -326,6 +326,7 @@ describe('Videos (e2e)', () => {
     it('should show a ready video to anyone', async () => {
       const { public_id } = await createVideo(dataSource, owner.channel, {
         status: VideoStatus.READY,
+        published_at: new Date(),
       });
 
       await get(public_id).expect(200);
@@ -335,6 +336,7 @@ describe('Videos (e2e)', () => {
     it('should return 401 for an invalid token and 404 for an unknown video', async () => {
       const { public_id } = await createVideo(dataSource, owner.channel, {
         status: VideoStatus.READY,
+        published_at: new Date(),
       });
 
       await http()
@@ -371,6 +373,7 @@ describe('Videos (e2e)', () => {
     it('should redirect to a temporary URL that is not cached', async () => {
       const { public_id } = await createVideo(dataSource, owner.channel, {
         status: VideoStatus.READY,
+        published_at: new Date(),
       });
 
       const { headers } = await http()
@@ -386,6 +389,7 @@ describe('Videos (e2e)', () => {
     it('should allow more queries than the global limit', async () => {
       const { public_id } = await createVideo(dataSource, owner.channel, {
         status: VideoStatus.READY,
+        published_at: new Date(),
       });
 
       for (let i = 0; i < 30; i++)

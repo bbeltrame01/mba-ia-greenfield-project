@@ -1,12 +1,15 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
+  Query,
   Redirect,
   UseGuards,
 } from '@nestjs/common';
@@ -27,6 +30,16 @@ import {
   ThrottleUpload,
 } from './decorators/video-throttle.decorators';
 import { CreateVideoDto } from './dto/create-video.dto';
+import {
+  ThumbnailUploadDto,
+  ThumbnailUploadResponseDto,
+} from './dto/thumbnail.dto';
+import { UpdateVideoDto } from './dto/update-video.dto';
+import {
+  ListOwnVideosQueryDto,
+  ListVideosQueryDto,
+  VideoListResponseDto,
+} from './dto/video-list.dto';
 import {
   CreateVideoResponseDto,
   UploadResponseDto,
@@ -195,6 +208,208 @@ export class VideosController {
   }
 
   @Public()
+  @Get()
+  @ThrottlePublicRead()
+  @ApiOperation({ summary: 'List the published public videos' })
+  @ApiResponse({ status: 200, type: VideoListResponseDto })
+  async list(
+    @Query() query: ListVideosQueryDto,
+  ): Promise<VideoListResponseDto> {
+    return this.videosService.listPublished(query);
+  }
+
+  // Declared before `:publicId`, which would otherwise take "mine".
+  @Get('mine')
+  @ThrottleUpload()
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'List the videos of your channel' })
+  @ApiResponse({ status: 200, type: VideoListResponseDto })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  async listOwn(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: ListOwnVideosQueryDto,
+  ): Promise<VideoListResponseDto> {
+    return this.videosService.listOwn(user.sub, query);
+  }
+
+  @Patch(':publicId')
+  @ThrottleUpload()
+  @ApiOperation({ summary: 'Edit the details of a video' })
+  @ApiResponse({ status: 200, type: VideoResponseDto })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async update(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+    @Body() dto: UpdateVideoDto,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.update(user.sub, publicId, dto);
+    return this.videosService.toResponse(video);
+  }
+
+  @Post(':publicId/publication')
+  @ThrottleUpload()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Publish a ready video' })
+  @ApiResponse({ status: 200, type: VideoResponseDto })
+  @ApiResponse({
+    status: 409,
+    description: 'Video not ready',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async publish(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.publish(user.sub, publicId);
+    return this.videosService.toResponse(video);
+  }
+
+  @Delete(':publicId/publication')
+  @ThrottleUpload()
+  @ApiOperation({ summary: 'Turn a published video back into a draft' })
+  @ApiResponse({ status: 200, type: VideoResponseDto })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async unpublish(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.unpublish(user.sub, publicId);
+    return this.videosService.toResponse(video);
+  }
+
+  @Post(':publicId/thumbnail')
+  @ThrottleUpload()
+  @ApiOperation({ summary: 'Get a temporary URL to send a custom thumbnail' })
+  @ApiResponse({ status: 201, type: ThumbnailUploadResponseDto })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async startThumbnailUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+    @Body() dto: ThumbnailUploadDto,
+  ): Promise<ThumbnailUploadResponseDto> {
+    return this.videosService.startThumbnailUpload(user.sub, publicId, dto);
+  }
+
+  @Post(':publicId/thumbnail/completion')
+  @HttpCode(HttpStatus.OK)
+  @ThrottleUpload()
+  @ApiOperation({ summary: 'Use the thumbnail that was sent' })
+  @ApiResponse({ status: 200, type: VideoResponseDto })
+  @ApiResponse({
+    status: 409,
+    description: 'File missing or incomplete in storage',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async completeThumbnailUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicId') publicId: string,
+    @Body() dto: ThumbnailUploadDto,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videosService.completeThumbnailUpload(
+      user.sub,
+      publicId,
+      dto,
+    );
+    return this.videosService.toResponse(video);
+  }
+
+  @Public()
+  @Post(':publicId/views')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ThrottlePublicRead()
+  @ApiOperation({ summary: 'Count one view of a published video' })
+  @ApiResponse({ status: 204 })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async registerView(@Param('publicId') publicId: string): Promise<void> {
+    await this.videosService.registerView(publicId);
+  }
+
+  @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Get(':publicId')
   @ThrottlePublicRead()
@@ -234,6 +449,7 @@ export class VideosController {
   }
 
   @Public()
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':publicId/stream')
   @ThrottlePublicRead()
   @Header('Cache-Control', 'no-store')
@@ -259,11 +475,17 @@ export class VideosController {
     description: 'Too many requests',
     schema: ERROR_SCHEMA,
   })
-  async stream(@Param('publicId') publicId: string): Promise<{ url: string }> {
-    return { url: await this.videosService.getStreamUrl(publicId) };
+  async stream(
+    @CurrentUser() user: JwtPayload | undefined,
+    @Param('publicId') publicId: string,
+  ): Promise<{ url: string }> {
+    return {
+      url: await this.videosService.getStreamUrl(publicId, user?.sub),
+    };
   }
 
   @Public()
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':publicId/download')
   @ThrottlePublicRead()
   @Header('Cache-Control', 'no-store')
@@ -290,8 +512,11 @@ export class VideosController {
     schema: ERROR_SCHEMA,
   })
   async download(
+    @CurrentUser() user: JwtPayload | undefined,
     @Param('publicId') publicId: string,
   ): Promise<{ url: string }> {
-    return { url: await this.videosService.getDownloadUrl(publicId) };
+    return {
+      url: await this.videosService.getDownloadUrl(publicId, user?.sub),
+    };
   }
 }

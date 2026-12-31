@@ -166,6 +166,30 @@ export class StorageService implements OnModuleDestroy {
     );
   }
 
+  /** Temporary URL to send one small file of exactly this type and size. */
+  async signPutUrl(
+    key: string,
+    {
+      contentType,
+      sizeBytes,
+      expiresInSeconds,
+    }: { contentType: string; sizeBytes: number; expiresInSeconds: number },
+  ): Promise<string> {
+    return getSignedUrl(
+      this.publicSigner,
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: contentType,
+        ContentLength: sizeBytes,
+      }),
+      {
+        expiresIn: expiresInSeconds,
+        signableHeaders: new Set(['content-type']),
+      },
+    );
+  }
+
   /** Temporary URL for clients. Storage itself answers `Range` requests. */
   async signPublicReadUrl(
     key: string,

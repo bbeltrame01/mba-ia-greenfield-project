@@ -136,6 +136,10 @@ describe('Video processing (e2e)', () => {
     const publicId = await upload(file);
     const { status } = await waitUntilProcessed(publicId);
     expect(status).toBe('ready');
+    await http()
+      .post(`/videos/${publicId}/publication`)
+      .set('Authorization', owner.authorization)
+      .expect(200);
 
     // Crosses the border between the first and the second part.
     const start = UPLOAD_PART_SIZE_BYTES - 50;
@@ -206,7 +210,10 @@ describe('Video processing (e2e)', () => {
     expect(sign).toHaveBeenCalledTimes(2);
     await http().get(`/videos/${cutId}`).expect(403);
     await http().get(`/videos/${cutId}/stream`).expect(409);
-    await http().get(`/videos/${completeId}/stream`).expect(302);
+    await http()
+      .get(`/videos/${completeId}/stream`)
+      .set('Authorization', owner.authorization)
+      .expect(302);
   }, 30_000);
 
   it(

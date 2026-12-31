@@ -24,6 +24,7 @@ import {
   UPLOAD_URL_TTL_SECONDS,
   VIDEO_FORMATS,
   VideoStatus,
+  VideoVisibility,
 } from '../videos.constants';
 import {
   ChannelNotFoundException,
@@ -85,7 +86,14 @@ export class VideoUploadsService {
       metadata: null,
       error_code: null,
       processing_started_at: null,
+      description: null,
+      category: null,
+      visibility: VideoVisibility.PUBLIC,
+      published_at: null,
+      views: 0,
+      custom_thumbnail_key: null,
     });
+    video.channel = channel;
 
     this.log('upload_started', video, { size_bytes: video.size_bytes });
     return { video, upload: await this.describeUpload(video, uploadId, []) };

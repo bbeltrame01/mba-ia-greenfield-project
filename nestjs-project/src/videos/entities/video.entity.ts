@@ -9,7 +9,12 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Channel } from '../../channels/entities/channel.entity';
-import { VideoErrorCode, VideoStatus } from '../videos.constants';
+import {
+  VideoCategory,
+  VideoErrorCode,
+  VideoStatus,
+  VideoVisibility,
+} from '../videos.constants';
 import type { VideoMetadata } from '../videos.types';
 
 @Entity('videos')
@@ -69,6 +74,31 @@ export class Video {
 
   @Column({ type: 'timestamptz', nullable: true })
   processing_started_at: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  category: VideoCategory | null;
+
+  @Column({
+    type: 'enum',
+    enum: VideoVisibility,
+    default: VideoVisibility.PUBLIC,
+  })
+  visibility: VideoVisibility;
+
+  /** Null while the video is a draft that only its owner can see. */
+  @Index()
+  @Column({ type: 'timestamptz', nullable: true })
+  published_at: Date | null;
+
+  @Column({ type: 'integer', default: 0 })
+  views: number;
+
+  /** Sent by the owner; takes the place of the one taken from the video. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  custom_thumbnail_key: string | null;
 
   @CreateDateColumn()
   created_at: Date;
