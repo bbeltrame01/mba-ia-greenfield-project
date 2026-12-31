@@ -134,7 +134,8 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 **Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend).
 
-As telas de catálogo, vídeo, canal, meus vídeos, upload, edição e configurações do canal também estão implementadas, com listagem, publicação, edição de canal e contagem de visualizações na API (parte das fases 04 e 05). Likes, comentários e inscrições aparecem desabilitados.
+As telas de catálogo, vídeo, canal, meus vídeos, upload, edição e configurações do canal também estão implementadas, com listagem, publicação, edição de canal e contagem de visualizações na API (parte das fases 04 e 05). 
+**Fase 06 — Interações sociais** está implementada: curtir e descurtir vídeos e comentários, comentários com um nível de resposta, inscrição em canais de outros usuários, contagem de inscritos e as páginas **Vídeos curtidos** (`/liked`) e **Inscrições** (`/subscriptions`). Os endpoints estão em `nestjs-project/CLAUDE.md`.
 
 ### Autenticação (Fase 02)
 
@@ -180,6 +181,9 @@ green-field-ia-project/
 │   │   ├── users/                       # Entidade e serviço de usuários
 │   │   ├── channels/                    # Canal 1:1 por usuário (nickname do e-mail)
 │   │   ├── videos/                      # Upload, consulta, streaming, download e processamento
+│   │   ├── reactions/                   # Likes de vídeos e lista de curtidos
+│   │   ├── comments/                    # Comentários, respostas e likes de comentários
+│   │   ├── subscriptions/               # Inscrição em canais
 │   │   ├── storage/                     # Acesso ao object storage (S3)
 │   │   ├── queue/                       # Conexão com a fila (BullMQ)
 │   │   ├── observability/               # Métricas e logs das requisições
@@ -215,7 +219,7 @@ green-field-ia-project/
 | **03** | Upload e Processamento de Vídeos | ✅ Concluída (backend) |
 | **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
 | **05** | Página de Visualização do Vídeo | ⏳ Planejada |
-| **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
+| **06** | Interações Sociais (Likes, Comentários, Inscrições) | ✅ Concluída |
 | **07** | Página Inicial, Busca e Finalização | ⏳ Planejada |
 
 Detalhes completos em `docs/project-plan.md`.

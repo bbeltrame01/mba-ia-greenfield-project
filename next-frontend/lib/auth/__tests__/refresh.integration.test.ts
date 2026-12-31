@@ -21,6 +21,8 @@ const { env } = await import("@/lib/env");
 
 const UPSTREAM_URL = `${env.API_URL}/protected-resource`;
 
+const REQUEST = new Request("http://localhost/api/protected-resource");
+
 const SEED_SESSION = {
   accessToken: "old-access-token",
   refreshToken: "old-refresh-token",
@@ -45,7 +47,7 @@ describe("withRefresh", () => {
       })
     );
 
-    const res = await withRefresh(() => fetch(UPSTREAM_URL));
+    const res = await withRefresh(REQUEST, () => fetch(UPSTREAM_URL));
     expect(res.status).toBe(200);
     expect(refreshCalls).toBe(0);
   });
@@ -65,7 +67,7 @@ describe("withRefresh", () => {
       )
     );
 
-    const res = await withRefresh(() => fetch(UPSTREAM_URL));
+    const res = await withRefresh(REQUEST, () => fetch(UPSTREAM_URL));
     expect(res.status).toBe(200);
 
     const session = await getSession();
@@ -84,8 +86,8 @@ describe("withRefresh", () => {
     );
 
     await Promise.all([
-      withRefresh(() => fetch(UPSTREAM_URL)),
-      withRefresh(() => fetch(UPSTREAM_URL)),
+      withRefresh(REQUEST, () => fetch(UPSTREAM_URL)),
+      withRefresh(REQUEST, () => fetch(UPSTREAM_URL)),
     ]);
 
     expect(refreshCalls).toBe(1);
@@ -99,7 +101,7 @@ describe("withRefresh", () => {
       )
     );
 
-    const res = await withRefresh(() => fetch(UPSTREAM_URL));
+    const res = await withRefresh(REQUEST, () => fetch(UPSTREAM_URL));
     expect(res.status).toBe(401);
 
     const session = await getSession();

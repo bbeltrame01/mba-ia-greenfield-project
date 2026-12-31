@@ -21,7 +21,7 @@ vi.mock("next/headers", () => ({
 const { GET: mine } = await import("@/app/api/videos/mine/route")
 const { PATCH } = await import("@/app/api/videos/[publicId]/route")
 const { GET: stream } = await import("@/app/api/videos/[publicId]/stream/route")
-const { setSession } = await import("@/lib/auth/session")
+const { getSession, setSession } = await import("@/lib/auth/session")
 const { env } = await import("@/lib/env")
 
 const params = (publicId: string) => ({ params: Promise.resolve({ publicId }) })
@@ -90,6 +90,75 @@ describe("BFF of videos", () => {
 
     expect(response.status).toBe(200)
     expect(bodies).toEqual(['{"title":"New"}', '{"title":"New"}'])
+  })
+
+  describe("when the API refuses the token", () => {
+    const readMine = () =>
+      mine(
+        new Request("http://localhost/api/videos/mine", {
+          headers: { "x-forwarded-for": "203.0.113.7" },
+        })
+      )
+
+    beforeEach(async () => {
+      await signIn()
+      server.use(
+        http.get(`${env.API_URL}/videos/mine`, () =>
+          new HttpResponse(null, { status: 401 })
+        )
+      )
+    })
+
+    it("renews it in the name of the person, not of the frontend server", async () => {
+      let forwardedFor: string | null = null
+      server.use(
+        http.post(`${env.API_URL}/auth/refresh`, ({ request }) => {
+          forwardedFor = request.headers.get("x-forwarded-for")
+          return HttpResponse.json({ access_token: "at2", refresh_token: "rt2" })
+        })
+      )
+
+      await readMine()
+
+      expect(forwardedFor).toBe("203.0.113.7")
+    })
+
+    it.each([429, 503])(
+      "keeps the session when the renewal is refused for now (%i)",
+      async (status) => {
+        server.use(
+          http.post(`${env.API_URL}/auth/refresh`, () =>
+            HttpResponse.json(
+              { statusCode: status, error: "REFUSED", message: "Try again" },
+              { status }
+            )
+          )
+        )
+
+        // Together, because both calls share the same renewal.
+        const responses = await Promise.all([readMine(), readMine()])
+
+        for (const response of responses) {
+          expect(response.status).toBe(status)
+          expect(await response.json()).toMatchObject({ message: "Try again" })
+        }
+        expect(await getSession()).toMatchObject({
+          isLoggedIn: true,
+          refreshToken: "rt",
+        })
+      }
+    )
+
+    it("ends the session when the refresh token is no longer good", async () => {
+      server.use(
+        http.post(`${env.API_URL}/auth/refresh`, () =>
+          new HttpResponse(null, { status: 401 })
+        )
+      )
+
+      expect((await readMine()).status).toBe(401)
+      expect((await getSession()).isLoggedIn).toBeFalsy()
+    })
   })
 
   it("hands the redirect to storage to the browser", async () => {

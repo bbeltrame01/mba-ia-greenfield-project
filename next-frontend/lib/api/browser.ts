@@ -36,3 +36,14 @@ export async function api<T>(
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
+
+/**
+ * A read that anyone may make: an ended session is not a reason to leave the
+ * page. The refused call drops the session, so the next one is anonymous.
+ */
+export async function read<T>(path: string): Promise<T> {
+  let response = await fetch(path);
+  if (response.status === 401) response = await fetch(path);
+  if (!response.ok) throw new ApiError(response.status, "Could not load this");
+  return (await response.json()) as T;
+}

@@ -46,7 +46,7 @@ export async function proxyToApi(
   };
 
   try {
-    const response = loggedIn ? await withRefresh(call) : await call();
+    const response = loggedIn ? await withRefresh(request, call) : await call();
     const headers = new Headers({ "Cache-Control": "no-store" });
     for (const name of ["content-type", "location"]) {
       const value = response.headers.get(name);
@@ -74,4 +74,30 @@ export async function proxyVideo(
     return error(404, "VIDEO_NOT_FOUND", "Video not found");
   }
   return proxyToApi(request, `/videos/${publicId}${suffix}`, auth);
+}
+
+export async function proxyComment(
+  request: Request,
+  params: Promise<{ commentId: string }>,
+  suffix = "",
+  auth: Auth = "required"
+): Promise<Response> {
+  const { commentId } = await params;
+  if (!/^[0-9a-f-]{36}$/i.test(commentId)) {
+    return error(404, "COMMENT_NOT_FOUND", "Comment not found");
+  }
+  return proxyToApi(request, `/comments/${commentId}${suffix}`, auth);
+}
+
+export async function proxyChannel(
+  request: Request,
+  params: Promise<{ nickname: string }>,
+  suffix: string,
+  auth: Auth = "required"
+): Promise<Response> {
+  const { nickname } = await params;
+  if (!/^[a-z0-9_-]{1,50}$/.test(nickname)) {
+    return error(404, "CHANNEL_NOT_FOUND", "Channel not found");
+  }
+  return proxyToApi(request, `/channels/${nickname}${suffix}`, auth);
 }

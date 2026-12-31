@@ -44,6 +44,29 @@ test.describe("screens", () => {
     })
   }
 
+  test("2.5 curtidos-pede-login-e-mostra-a-lista", async ({ page }) => {
+    await page.goto("/")
+    await page.getByRole("link", { name: "Liked videos" }).click()
+    await expect(page).toHaveURL("/login?next=%2Fliked")
+
+    await page.getByLabel("Email address").fill("user@example.com")
+    await page.getByLabel("Password", { exact: true }).fill("secret123")
+    await page.getByRole("button", { name: "Sign in" }).click()
+    await expect(page).toHaveURL("/liked")
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Liked videos")
+    await expect(page.getByRole("link", { name: "Liked fixture video" })).toBeVisible()
+  })
+
+  test("2.6 video-mostra-curtidas-comentarios-e-inscritos", async ({ page }) => {
+    await page.goto("/watch/abcdefghijk")
+    await expect(page.getByRole("button", { name: "Like (3)" })).toBeEnabled()
+    await expect(page.getByText("A comment of the fixtures.")).toBeVisible()
+    await expect(page.getByText("2 subscribers")).toBeVisible()
+
+    await page.getByRole("button", { name: "Subscribe" }).click()
+    await expect(page).toHaveURL("/login?next=%2Fwatch%2Fabcdefghijk")
+  })
+
   test("2.4 recuperar-senha-volta-para-o-login", async ({ page }) => {
     await page.goto("/forgot-password")
     await page.getByRole("link", { name: "Back to login" }).click()

@@ -81,3 +81,24 @@ export type Channel =
 
 export type ChannelChanges =
   paths["/channels/me"]["patch"]["requestBody"]["content"]["application/json"];
+
+// ─── Likes, comments and subscriptions ────────────────────────────────────────
+
+export type ReactionSummary =
+  paths["/videos/{publicId}/reaction"]["get"]["responses"][200]["content"]["application/json"];
+
+export type ReactionType = NonNullable<ReactionSummary["my_reaction"]>;
+
+export type VideoCommentList =
+  paths["/videos/{publicId}/comments"]["get"]["responses"][200]["content"]["application/json"];
+
+export type CommentList =
+  paths["/comments/{commentId}/replies"]["get"]["responses"][200]["content"]["application/json"];
+
+export type Comment = CommentList["items"][number];
+
+export type SubscriptionStatus =
+  paths["/channels/{nickname}/subscription"]["get"]["responses"][200]["content"]["application/json"];
+
+export type SubscriptionList =
+  paths["/subscriptions"]["get"]["responses"][200]["content"]["application/json"];

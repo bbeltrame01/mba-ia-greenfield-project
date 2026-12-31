@@ -5,10 +5,12 @@ import { usePathname } from "next/navigation"
 
 import { AppHeader } from "@/components/layout/app-header"
 import { AppSidebar } from "@/components/layout/app-sidebar"
+import { useSession } from "@/hooks/use-session"
 import { cn } from "@/lib/utils"
 
 function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const { isLoggedIn } = useSession()
   // Kept with the page it was chosen on, so that a new page starts over.
   const [choice, setChoice] = React.useState<{ path: string; open: boolean }>()
   const open = choice?.path === pathname ? choice.open : undefined
@@ -31,7 +33,10 @@ function AppShell({ children }: { children: React.ReactNode }) {
             open === false && "hidden"
           )}
         />
-        <main className="min-w-0 flex-1">{children}</main>
+        {/* Signing out starts the page over: nothing of the person stays. */}
+        <main key={String(isLoggedIn)} className="min-w-0 flex-1">
+          {children}
+        </main>
       </div>
     </div>
   )
