@@ -12,7 +12,7 @@ import { LoginForm } from "../login-form"
 import { SignupForm } from "../signup-form"
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
 }))
 
 type FormCase = {

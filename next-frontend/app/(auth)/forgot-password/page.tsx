@@ -1,20 +1,21 @@
 import { AuthFooter } from "@/components/auth/auth-footer"
+import { BackLink } from "@/components/auth/back-link"
 import { BrandLogo } from "@/components/auth/brand-logo"
 import { ForgotPasswordForm } from "@/components/auth/forgot-password-form"
 import { ArrowBackIcon } from "@/components/icons/arrow-back-icon"
 import { Card } from "@/components/ui/card"
-import { IconButton } from "@/components/ui/icon-button"
 
 export default function ForgotPasswordPage() {
   return (
     <main className="flex flex-1 items-center justify-center bg-background px-6 py-10">
       <Card className="relative w-full max-w-[448px] items-center gap-6 px-6 py-10">
-        <IconButton
+        <BackLink
+          href="/login"
           aria-label="Back to login"
-          className="absolute left-4 top-4"
+          className="absolute left-4 top-4 gap-0"
         >
           <ArrowBackIcon className="size-6" />
-        </IconButton>
+        </BackLink>
 
         <BrandLogo size="lg" />
 
@@ -27,8 +28,8 @@ export default function ForgotPasswordPage() {
 
         <AuthFooter
           question="Remember your password?"
-          linkLabel="Sign up"
-          linkHref="/signup"
+          linkLabel="Sign in"
+          linkHref="/login"
         />
       </Card>
     </main>

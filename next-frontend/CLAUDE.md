@@ -145,7 +145,9 @@ Source of decisions: `docs/decisions/technical-decisions-next-frontend-openapi-t
 
 The concrete value of `API_URL` depends on Docker Compose topology (e.g., `http://nestjs-api:3000` on a shared Compose network vs `http://host.docker.internal:3000` from a separate stack). The stacks are currently separate — networking integration is deferred to its own infra task; in the meantime, `.env.local` carries whichever value the local environment can reach.
 
-There are no video screens yet. The API already serves video: `GET /videos/:publicId/stream` and `/download` answer 302 to a signed URL of the Object Storage (S3/MinIO), so the file bytes never go through the API. See `nestjs-project/CLAUDE.md`, section Videos.
+Screens: `/` (catalogue, `?q`, `?category`, `?page`), `/watch/[publicId]`, `/channel/[nickname]` and, behind sign-in (`requireSession`, which returns through `/login?next=`), `/studio/videos`, `/studio/upload`, `/studio/videos/[publicId]/edit` and `/studio/channel`. They live in the `app/(main)` route group, inside `components/layout/app-shell.tsx`. Likes, comments and subscriptions are shown disabled: the API does not have them. The design (`FC Tube sem padrão.fig`) is dark only.
+
+Server Components read public data with `lib/api/server.ts`; Client Components call `/api/**` with `lib/api/browser.ts`, and those Route Handlers forward through `lib/api/proxy.ts`. The API serves video: `GET /videos/:publicId/stream` and `/download` answer 302 to a signed URL of the Object Storage (S3/MinIO), so the file bytes never go through the API. See `nestjs-project/CLAUDE.md`, section Videos.
 
 Refer to the C4 container diagram at `docs/diagrams/software-arch.mermaid` for the full system view.
 

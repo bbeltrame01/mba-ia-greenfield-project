@@ -6,6 +6,7 @@ export type SessionState = {
   userId: string
   email: string
   channelSlug: string
+  channelName?: string
   isLoggedIn: boolean
 }
 

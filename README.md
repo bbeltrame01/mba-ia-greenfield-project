@@ -134,6 +134,8 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 **Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend).
 
+As telas de catálogo, vídeo, canal, meus vídeos, upload, edição e configurações do canal também estão implementadas, com listagem, publicação, edição de canal e contagem de visualizações na API (parte das fases 04 e 05). Likes, comentários e inscrições aparecem desabilitados.
+
 ### Autenticação (Fase 02)
 
 Fluxo completo de **cadastro → confirmação por e-mail → login → recuperação de senha**, com canal criado automaticamente para cada usuário (a partir do prefixo do e-mail).

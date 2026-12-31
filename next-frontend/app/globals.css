@@ -5,53 +5,52 @@
 @source not "../CLAUDE.md";
 @source not "../../CLAUDE.md";
 
+/* The design is dark only: there is no light theme. */
 :root {
-  /* base */
-  --background: #ffffff;
-  --foreground: #0f0f0f;
-
-  /* surfaces */
-  --card: #ffffff;
-  --card-foreground: #0f0f0f;
-  --popover: #ffffff;
-  --popover-foreground: #0f0f0f;
-  --primary: #0f0f0f;
+  color-scheme: dark;
+  --background: #0f0f0f;
+  --foreground: #ffffff;
+  --card: #282828;
+  --card-foreground: #ffffff;
+  --popover: #282828;
+  --popover-foreground: #ffffff;
+  --primary: #ff0000;
   --primary-foreground: #ffffff;
-  --secondary: #e3e3e3;
-  --secondary-foreground: #0f0f0f;
-  --muted: #e3e3e3;
-  --muted-foreground: #535353;
-  --accent: #e3e3e3;
-  --accent-foreground: #0f0f0f;
+  --secondary: #282828;
+  --secondary-foreground: #ffffff;
+  --muted: #3d3d3d;
+  --muted-foreground: #aaaaaa;
+  --accent: #3d3d3d;
+  --accent-foreground: #ffffff;
   --destructive: #fb3748;
   --destructive-foreground: #ffffff;
-  --success: #1fc16b;
-  --success-foreground: #ffffff;
+  --success: #84ebb4;
+  --success-foreground: #0f0f0f;
   --warning: #ffdb43;
   --warning-foreground: #0f0f0f;
-  --border: #c6c6c6;
-  --input: #7e7e7e;
-  --ring: #1976d2;
-  --link: #1976d2;
-  --warning-text: #b45309;
+  --border: #3d3d3d;
+  --input: #3d3d3d;
+  --ring: #3ea6ff;
+  --link: #3ea6ff;
+  --warning-text: #ffdb43;
   --overlay: #00000080;
-  --success-text: #15803d;
-  --input-background: #e3e3e3;
-  --destructive-text: #d00416;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #0f0f0f;
-  --sidebar-primary: #0f0f0f;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e3e3e3;
-  --sidebar-accent-foreground: #0f0f0f;
-  --sidebar-border: #e3e3e3;
-  --sidebar-ring: #1976d2;
-  --chart-1: #ff0000;
-  --chart-2: #d90000;
-  --chart-3: #b30000;
-  --chart-4: #8c0000;
-  --chart-5: #660000;
-  --progress-track: #e3e3e3;
+  --success-text: #84ebb4;
+  --input-background: #0f0f0f;
+  --destructive-text: #fb3748;
+  --sidebar: #282828;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #0f0f0f;
+  --sidebar-accent: #3d3d3d;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #3d3d3d;
+  --sidebar-ring: #3ea6ff;
+  --chart-1: #ffaaaa;
+  --chart-2: #ff5555;
+  --chart-3: #ff2a2a;
+  --chart-4: #ff0000;
+  --chart-5: #d90000;
+  --progress-track: #3d3d3d;
 }
 
 @theme inline {
@@ -256,54 +255,6 @@
   --color-secondary: var(--secondary);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0f0f0f;
-    --foreground: #ffffff;
-    --card: #282828;
-    --card-foreground: #ffffff;
-    --popover: #282828;
-    --popover-foreground: #ffffff;
-    --primary: #ffffff;
-    --primary-foreground: #0f0f0f;
-    --secondary: #282828;
-    --secondary-foreground: #ffffff;
-    --muted: #3d3d3d;
-    --muted-foreground: #aaaaaa;
-    --accent: #3d3d3d;
-    --accent-foreground: #ffffff;
-    --destructive: #fb3748;
-    --destructive-foreground: #ffffff;
-    --success: #84ebb4;
-    --success-foreground: #0f0f0f;
-    --warning: #ffdb43;
-    --warning-foreground: #0f0f0f;
-    --border: #3d3d3d;
-    --input: #3d3d3d;
-    --ring: #3ea6ff;
-    --link: #3ea6ff;
-    --warning-text: #ffdb43;
-    --overlay: #00000080;
-    --success-text: #84ebb4;
-    --input-background: #0f0f0f;
-    --destructive-text: #fb3748;
-    --sidebar: #282828;
-    --sidebar-foreground: #ffffff;
-    --sidebar-primary: #ffffff;
-    --sidebar-primary-foreground: #0f0f0f;
-    --sidebar-accent: #3d3d3d;
-    --sidebar-accent-foreground: #ffffff;
-    --sidebar-border: #3d3d3d;
-    --sidebar-ring: #3ea6ff;
-    --chart-1: #ffaaaa;
-    --chart-2: #ff5555;
-    --chart-3: #ff2a2a;
-    --chart-4: #ff0000;
-    --chart-5: #d90000;
-    --progress-track: #ffffff;
-  }
 }
 
 @layer base {
